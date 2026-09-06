@@ -1,0 +1,79 @@
+# Build Log -- ciem-engine
+
+## v0.1 Scaffold (2026-09-06)
+
+Standalone repo, platform sibling to `multicloud-identity-governance`.
+Built to prove one thing end-to-end (the `identity-fixtures` dependency
+is real, not stubbed) and to lock in five structural decisions before any
+scoring/simulation logic exists, so later work has to fit the structure
+rather than the structure getting bent to fit whatever gets built first.
+
+### GitHub repo creation -- same PAT gotcha as last session, caught immediately this time
+
+Created via direct REST `POST /user/repos` (not `gh repo create`, whose
+GraphQL path was the source of last session's ~28-minute ghost-repo
+confusion on `identity-fixtures`). Per explicit instruction this time,
+flagged the fine-grained PAT scope requirement to Renee immediately after
+creation, before doing anything else GitHub-side, rather than
+rediscovering the same problem after building everything else first.
+
+### What's real vs. structural-only
+
+**Real, working, tested:**
+- `ciem_engine.ingestion.ingest_from_fixtures()` -- pulls actual data
+  from `identity-fixtures` (git-URL dependency, declared in
+  `pyproject.toml`, not vendored). Verified via `scripts/ingest_demo.py`:
+  500 identities, 243 with AWS access, 424 identity_map rows, 74,887
+  activity events, 242 distinct identities with activity in the window.
+  Same numbers identity-fixtures' own verification produced -- confirms
+  the dependency chain end to end, same discipline as identity-fixtures'
+  own git-URL install proof.
+- `ciem_engine.observability.metrics` -- four real Prometheus metrics
+  registered (`ciem_recommendations_generated_total`,
+  `ciem_recommendation_confidence`, `ciem_simulation_outcomes_total`,
+  `ciem_scoring_disagreements_total`), plus `push_metrics()` mirroring
+  MIG's own `scripts/metrics.py` best-effort Pushgateway pattern exactly,
+  for portfolio consistency.
+- `ciem_engine.findings.types` -- `FindingType` enum (including the new
+  `SHADOWED_GRANT` category) and the `Finding` dataclass are real and
+  used by tests today, even though nothing produces real `Finding`
+  instances yet.
+
+**Structural interfaces, `NotImplementedError` bodies (next session):**
+`effective_permissions.compute`, `simulation.simulate`,
+`scoring.heuristic`, `scoring.model`, `correlation.mig_correlation`. Each
+carries a docstring stating exactly what it will do and, where relevant,
+what identity-fixtures data it will be validated against (e.g.
+effective-permissions computation's acceptance target is correctly
+resolving all 18 `shadow_permission` identities to an
+`AdministratorAccess`-equivalent set).
+
+### Design decisions locked in now, documented in docs/ARCHITECTURE.md
+
+- **`ingestion` deliberately does not re-export `load_ground_truth`** --
+  a test (`test_ingestion_does_not_expose_ground_truth`) enforces this.
+  Ground truth is identity-fixtures' answer key; keeping it out of the
+  module every other piece of this engine imports from is a structural
+  guard against a future scoring change accidentally reading labels
+  instead of computing them.
+- **`shadowed_grant` is a separate `FindingType`, not a scored variant**
+  of unused-permission -- "is this used" is the wrong question for a
+  permission that's already redundant regardless of usage.
+  `Finding.confidence` is `None` for this type by design, checked by
+  test.
+- **Scoring disagreement is surfaced, never auto-resolved** --
+  `ScoringOutcome.disagreement` exists specifically so a future
+  implementation can't quietly average or prefer one score over the
+  other; `ciem_scoring_disagreements_total` gives it a metric from day
+  one too.
+- **Correlation writes to MIG's existing shared data lake pattern**
+  rather than inventing a new one -- reuses the ADR-008/ITDR Sub-wave 3
+  mechanism (Athena/Glue join on identity across
+  `org-siem-logs-<account>`), so a correlated finding is a join, not a
+  new integration.
+
+### Not done in v0.1, flagged for Renee
+
+See the delivery report this was shipped with -- dependency choices,
+correlation timing (waits on MIG's ITDR data being live), and Canvas
+model training data prep are all open decisions, not oversights.

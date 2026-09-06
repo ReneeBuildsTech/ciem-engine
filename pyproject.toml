@@ -1,0 +1,27 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ciem-engine"
+version = "0.1.0"
+description = "Least-privilege recommendation engine for cloud IAM -- effective-permission computation, safe-simulation, and confidence-scored recommendations. Platform sibling to multicloud-identity-governance."
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+authors = [{ name = "ReneeBuildsTech" }]
+dependencies = [
+    "identity-fixtures @ git+https://github.com/ReneeBuildsTech/identity-fixtures.git",
+    "pandas>=2.0",
+    "pyarrow>=14.0",
+    "prometheus_client>=0.20",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=7.0"]
+
+[project.urls]
+Repository = "https://github.com/ReneeBuildsTech/ciem-engine"
+
+[tool.setuptools.packages.find]
+where = ["src"]
