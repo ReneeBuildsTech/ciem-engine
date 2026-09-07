@@ -77,3 +77,53 @@ resolving all 18 `shadow_permission` identities to an
 See the delivery report this was shipped with -- dependency choices,
 correlation timing (waits on MIG's ITDR data being live), and Canvas
 model training data prep are all open decisions, not oversights.
+
+## SageMaker Domain Stood Up (2026-09-06)
+
+`ciem-engine-domain` (`<sagemaker-domain-id>`, `us-east-1`), `AuthMode: IAM`,
+`AppNetworkAccessType: PublicInternetOnly` (no VPC-only, no NAT Gateway
+-- default VPC `<default-vpc-id>`, two of its existing public
+subnets, no new networking infrastructure provisioned). User profile
+`<user-profile-name>`, Canvas app `InService`. Execution role
+`ciem-sagemaker-domain-execution-role` -- customer-managed policy
+`ciem-sagemaker-canvas-scoped`, not `AmazonSageMakerFullAccess` and not
+`DENYLIST_ENTRY_27`, scoped to this domain's own resources + a new
+`ciem-canvas-artifacts-DENYLIST_ENTRY_10` S3 bucket + SageMaker CloudWatch
+Logs. Two real findings along the way:
+
+1. **First domain creation attempt failed**: `ResourceNotFoundError:
+   Unable to create Amazon EFS ... because KMS key 'null' does not
+   exist.` This account had never used SageMaker Studio/Domain before,
+   so the AWS-managed `alias/aws/elasticfilesystem` key didn't exist yet
+   -- it gets lazily created on first use, but raced against the same
+   domain-creation call that needed it. Confirmed via `aws kms
+   list-aliases`: the alias's `CreationDate` matches the failed attempt's
+   timestamp almost exactly. Deleted the failed domain, retried once the
+   alias existed -- second attempt reached `InService` cleanly. Pure
+   first-use timing issue, not a real misconfiguration; a retry is the
+   correct fix, not a workaround.
+
+2. **The execution role's IAM policy needed two versions, not one** --
+   the policy's SageMaker resource ARNs need the domain ID, which doesn't
+   exist until after the domain (and therefore the role that must be
+   passed to it) is created. Phase 1 (v1): domain-scoped statement
+   wildcarded to account+region only. Phase 2 (v2, then v3 after the
+   first domain's failure meant a second, different domain ID): tightened
+   to the exact domain ARN once known. Also documented plainly rather
+   than glossed over: the Canvas/AutoML model-building actions
+   (`CreateAutoMLJob`, `CreateModel`, `CreateEndpoint`, etc.) use
+   `Resource: "*"` because SageMaker's IAM ARN scheme has no
+   domain-scoped ARN for training jobs/models/endpoints at all -- that's
+   an IAM/service limitation, not a scoping shortcut taken here.
+
+3. **Canvas auto-shutdown deploy failed on first attempt**, unrelated to
+   the domain itself -- see `infra/canvas-auto-shutdown/README.md` for
+   the account's 10-execution Lambda concurrency ceiling and the
+   `ReservedConcurrentExecutions` removal that fixed it. Deployed
+   successfully on retry, immediately after the Canvas app reached
+   `InService`, so there was no window where the domain existed without
+   the auto-shutdown guardrail in place.
+
+All three findings surfaced by actually attempting the operations and
+reading the real error messages, not by anticipating them in advance --
+consistent with this portfolio's verification standard.
