@@ -51,14 +51,11 @@ def test_shadowed_grant_is_a_distinct_finding_type_not_scored_like_unused():
 
 
 def test_stub_modules_raise_not_implemented_rather_than_silently_doing_nothing():
-    # effective_permissions is real now (see tests/test_effective_permissions.py
-    # for its coverage) -- simulation and scoring remain next-session stubs
-    # and should fail loudly if called, not return empty/fake results that
-    # look like they worked.
-    from ciem_engine.simulation import simulate_tightened_policy
+    # effective_permissions and simulation are real now (see
+    # tests/test_effective_permissions.py and tests/test_simulation.py) --
+    # scoring remains a next-session stub and should fail loudly if
+    # called, not return an empty/fake result that looks like it worked.
     from ciem_engine.scoring import score_heuristic
 
     with pytest.raises(NotImplementedError):
         score_heuristic("EMP0001", "s3:GetObject", None, None)
-    with pytest.raises(NotImplementedError):
-        simulate_tightened_policy(None, None, None)

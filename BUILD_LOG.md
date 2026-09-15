@@ -1,5 +1,95 @@
 # Build Log -- ciem-engine
 
+## Safe-Simulation, Scoped to What Real Data Can Verify (2026-09-15, session 3)
+
+Next in the build order after effective-permissions: safe-simulation.
+Same "extend, don't replace" and "stop and report before guessing at a
+schema" rules as the prior two sessions -- both got invoked again.
+
+### Found before writing any code: the same missing-policy-catalog gap, biting a new consumer
+
+`simulation/simulate.py`'s stub (from the v0.1 scaffold) takes a
+`Finding` + the identity's full `EffectivePermissionSet` + `activity_df`
+by signature, structurally preventing simulation against a single narrow
+policy -- correct as far as it went. Inspected `identity_fixtures.
+load_activity()`'s real shape: 74,887 rows, `2026-03-10`..`2026-09-06`,
+columns `event_id, employee_id, actor_identity, event_time, event_name,
+event_source, permission_used, aws_region, source_ip, success,
+error_code`. Real granular IAM action strings (`s3:GetObject`,
+`ec2:DescribeInstances`) in `permission_used`, but **no resource/ARN
+field at all**. Confirmed (again) no GCP audit-log-style data anywhere
+in identity-fixtures.
+
+The blocker: last session's `aws_grants.py` adapter represents narrow
+direct policies as `EffectivePermission(action=policy_name, ...)` (e.g.
+`action="EngineeringS3ReadWrite"`) since identity-fixtures never defines
+real IAM statement content. Checked empirically -- the overlap between
+all 12 policy names and every real `permission_used` string is the empty
+set. That means a narrow grant can *never* match a real activity event in
+this representation; a naive "would removing this break any real
+activity" check would always say "safe" for narrow grants, which isn't a
+simulation, it's a tautology baked in by the representation.
+
+Flagged this to Renee rather than guessing. Decision: scope this
+session's real-data verification to what's actually decidable --
+removing/tightening a **wildcard admin-level grant** (`action="*"`), the
+one case that's well-defined regardless of the narrow-grant gap, and
+which directly serves `ShadowedGrantFinding`'s own "address the broad
+grant" recommendation. Explicitly declined to build a synthetic
+policy-action catalog to fake narrow-grant coverage -- same objection as
+the "invented policy catalog" option rejected in the effective-permissions
+session, for the same underlying reason.
+
+### What's real now
+
+- `simulate_tightened_policy()` implemented for real. Validates
+  `finding.identity_id` matches `effective_permissions.identity_id` and
+  that the candidate permission is actually part of the identity's
+  resolved effective set (raises `ValueError` otherwise -- a real bug,
+  not a finding). For `permission == "*"`, checks the identity's real
+  activity for identity-fixtures' own documented "admin-tell" actions
+  (`docs/SCHEMA.md`: `CreateRole`, `AttachRolePolicy`, `PutUserPolicy`,
+  `DeleteRole`, `CreateUser`, `TerminateInstances`) -- the actual signal
+  the dataset encodes for "was the broad grant ever really exercised."
+  For any other permission (a narrow named-policy grant), returns
+  `verifiable=False` rather than a false `would_break_observed_usage=False`.
+- `SimulationResult` gained a `verifiable: bool` field alongside
+  `would_break_observed_usage: bool | None` -- `None` (not `False`) when
+  unverifiable, so "we don't know" can never collapse into "it's safe."
+
+### A real, honestly-reported limitation, not smoothed over
+
+Checked the admin-tell signal against all 6 legit-admin-cohort identities
+individually before writing test assertions: 4 (`EMP0430`, `EMP0431`,
+`EMP0433`, `EMP0434`) show real admin-tell activity in the 180-day
+window; 2 (`EMP0435`, `EMP0495`) show zero -- `EMP0495` has only 1 total
+activity row in the whole window. Simulation correctly reports these 2 as
+"safe to tighten" too, even though `ground_truth` calls them `clean`, not
+`shadow_permission`. This is a genuine limitation of a short observation
+window colliding with a real but imperfect proxy signal, not a bug --
+`tests/test_simulation.py` asserts this explicitly (
+`test_legit_admins_without_observed_admin_tell_activity_are_a_known_heuristic_gap`)
+rather than asserting something the real data doesn't show.
+
+### Tests
+
+`tests/test_simulation.py`, all against real identity-fixtures data via
+the existing `ingestion.build_identities`/`GROUP_POLICIES` adapter: all
+18 shadow_permission identities simulate safe-to-tighten; the 4
+legit-admins with real admin-tell activity simulate unsafe; the 2
+without simulate safe (documented gap, above); a narrow-grant candidate
+(`EMP0146`'s `EngineeringS3ReadWrite`) reports `verifiable=False`, never
+a false safe; a permission outside the identity's effective set raises
+`ValueError`. Updated `tests/test_ingestion.py`'s stub-check (simulation
+is no longer a stub, same pattern as last session's effective-permissions
+update). Full suite: `python -m pytest tests/ -q` -> `14 passed`.
+
+### Explicitly not touched
+
+Confidence-scoring, GCP extension, correlation, observability,
+CLI/dashboard, and no synthetic policy-action catalog. Same boundary as
+the prior two sessions.
+
 ## Real Dataset Wired Into Effective-Permissions Tests (2026-09-15, session 2)
 
 Follow-on to the session below: swap the inline test fixtures for the

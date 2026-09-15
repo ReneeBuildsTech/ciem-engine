@@ -54,6 +54,42 @@ principle as non-negotiable #1 applied to the "does this change break
 anything" question -- a policy can look safe to tighten in isolation and
 only actually be safe because a group membership was covering the gap.
 
+**Real now, with a documented v1 boundary**: verified against the real
+identity-fixtures dataset (`tests/test_simulation.py`), but only for
+**wildcard admin-level grants** (`action="*"`, e.g. the
+`infra-administrators` -> `AdministratorAccess` mapping). identity-fixtures
+gives real granular IAM action strings in `activity.parquet`
+(`permission_used`) but never defines what real actions a narrow named
+policy (`EngineeringS3ReadWrite`, etc.) actually covers -- there is no
+policy-to-action catalog anywhere in the package (same gap as the
+effective-permissions session, now hitting a different consumer).
+Checked empirically: zero overlap between any policy name and any real
+`permission_used` string. Simulating a narrow grant's removal against
+real activity is therefore undecidable without fabricating IAM content
+identity-fixtures never provides -- `SimulationResult.verifiable=False`
+reports this honestly rather than a false "safe to remove".
+
+For the wildcard-admin path, the real distinguishing signal used is
+identity-fixtures' own documented "admin-tell" actions (`docs/SCHEMA.md`):
+`CreateRole`, `AttachRolePolicy`, `PutUserPolicy`, `DeleteRole`,
+`CreateUser`, `TerminateInstances` -- actions the `shadow_permission`
+cohort is built to never emit, and its 6-person legit-admin cohort is
+built to occasionally emit instead. This proxy is real but imperfect: 2
+of those 6 legit-admin identities happen to show zero admin-tell activity
+in the real 180-day window (one has only 1 total activity row), so
+simulation reports them as "safe to tighten" too -- a genuine limitation
+of a short observation window, documented and tested as a known gap
+rather than smoothed over. Extending real IAM action-level simulation to
+narrow grants is future work, gated on identity-fixtures (or a live-AWS
+source) eventually providing real policy-to-action content, e.g. via
+Access Advisor-style data.
+
+Full policy-to-real-action mapping this would need to bridge narrow-grant
+simulation to real data does not exist today -- adding it (either in
+identity-fixtures as a v2 dataset addition, or as a ciem-engine-side AWS
+managed-policy reference) is a decision for a future session, not
+guessed at here.
+
 ### 3. Confidence-scored recommendations -- hybrid, not blended
 
 `ciem_engine/scoring/heuristic.py` + `ciem_engine/scoring/model.py`.
