@@ -116,9 +116,35 @@ guessed at here.
   candidate types whenever at least 2 peers share the role_title.
 - **Model** (SageMaker Canvas, trained on identity-fixtures' activity
   data): `score_with_model()` returns a `ScoringOutcome` carrying both
-  scores plus a `disagreement` flag. Still a stub -- deferred to a
-  follow-up session per the split explicitly called for once the
-  heuristic half's real-data shape was settled.
+  scores plus a `disagreement` flag.
+
+  **Still a stub -- investigated, and deliberately not trained this
+  session, not merely deferred.** The follow-up session this was split
+  to found that heuristic scoring's real-data-verifiable population
+  (wildcard admin-level candidates) is exactly 24 real identities (18
+  `shadow_permission` + 6 legit-admin). Checked empirically before
+  writing any training code: a single feature (real admin-tell-action
+  count) already separates `ground_truth.case_type` for 22 of those 24,
+  with the other 2 being the exact same short-observation-window gap
+  already documented for the heuristic. That means n=24 is too small for
+  a statistically meaningful trained model, and the feature/label
+  relationship is a near-deterministic threshold this dataset already
+  encodes -- a trained model here would just re-derive the heuristic's
+  own rule, so any "disagreement" would be overfitting noise on 24 rows,
+  not a real second opinion. Separately confirmed the live AWS infra
+  (Domain `<sagemaker-domain-id>` `InService`, execution role, S3 bucket,
+  auto-shutdown Lambda -- all still present, no Canvas app currently
+  running, no cost being incurred) and that SageMaker Canvas itself is a
+  point-and-click Studio web UI with no scriptable training API, so
+  training it programmatically as an agent isn't possible even setting
+  the sample-size problem aside. Per this repo's verification standard:
+  don't claim something is done or meaningful without live evidence
+  backing it -- so this stays an honestly-documented stub rather than a
+  forced, statistically-meaningless model. Revisit once identity-fixtures'
+  admin-cohort sample size grows (a dataset change) or a different,
+  larger-population target variable is identified. See
+  `scoring/model.py`'s docstring and `BUILD_LOG.md` for the full
+  investigation.
 
 **Why disagreement isn't auto-resolved**: averaging or preferring one
 score over the other throws away the information that the two methods

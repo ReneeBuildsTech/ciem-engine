@@ -1,5 +1,75 @@
 # Build Log -- ciem-engine
 
+## Canvas Model Half Investigated, Deliberately Not Trained (2026-09-15, session 5)
+
+The follow-up session for the SageMaker Canvas model half of confidence-
+scoring, per the explicit two-session split. Result: investigated
+thoroughly, decided NOT to train a model this session -- a real finding,
+not a deferral for lack of time.
+
+### Infra check, live not assumed
+
+- Domain `<sagemaker-domain-id>`: `InService`, unchanged since v0.1.
+- Canvas App: `list-apps` empty -- no active instance, no compute
+  currently billing.
+- Auto-shutdown Lambda (`canvas-auto-shutdown-<user-profile-name>-DeleteCanvasAppFunction`):
+  deployed and `Active`, but its CloudWatch alarm has stayed `OK` with
+  "no datapoints" since 2026-09-06, and its log group has zero
+  invocations in 14 days -- it has never actually fired. There was
+  nothing for it to shut down, not evidence it failed.
+- Execution role and S3 artifacts bucket: both live, bucket empty.
+- No model has ever been trained: `list-models`, `list-endpoints`,
+  `list-model-package-groups`, `list-training-jobs`, `list-auto-ml-jobs`
+  all empty. Starting from zero on the training side, confirmed rather
+  than assumed.
+
+### The real finding: not a schema gap this time, a sample-size and redundancy problem
+
+heuristic.py's `verifiable=True` cases (the only ones with a real signal
+to train against) are wildcard admin-level candidates -- exactly 24 real
+identities (18 `shadow_permission` + 6 legit-admin). Quantified the
+feature/label relationship before writing any training code: real
+`admin_tell_event_count` (the same feature the heuristic already uses)
+separates `ground_truth.case_type` perfectly for 22 of those 24, with the
+remaining 2 (`EMP0435`, `EMP0495`) being the exact same short-observation-
+window gap already documented in the simulation and scoring sessions.
+
+Three compounding problems, not one:
+1. **n=24 is too small** for a statistically meaningful trained model by
+   any real standard.
+2. **The feature and label are near-redundant** -- the dataset's
+   `case_type` label is essentially defined by the same admin-tell signal
+   the heuristic already computes deterministically. A model trained
+   here wouldn't discover independent signal; it would re-derive the
+   heuristic's own rule. Any "disagreement" it produced against the
+   heuristic would be overfitting noise on 24 rows, not a genuine second
+   opinion -- actively misleading for a design whose entire point is
+   that disagreement means something.
+3. **SageMaker Canvas is a point-and-click Studio web UI**, not
+   scriptable -- there's no training API to drive programmatically as an
+   agent. Real Canvas training requires a human in the browser.
+
+Presented all three findings to Renee before writing anything. Decision:
+leave `score_with_model()` as a documented stub, ship the investigation
+itself as this session's deliverable, rather than force a demonstrative
+model that would misrepresent what it actually shows. No new AWS
+resources touched, no training/hosting cost incurred.
+
+### What changed
+
+`scoring/model.py`'s docstring and `NotImplementedError` message rewritten
+to state the real reason it's still a stub (previously said "requires
+this ingestion layer to be live first" -- stale; ingestion has been live
+since session 2). `docs/ARCHITECTURE.md`'s confidence-scoring section
+updated with the full finding. No changes to `ScoringOutcome`,
+`ModelScore`, or the disagreement guard -- untouched, as instructed.
+Full suite unchanged: `python -m pytest tests/ -q` -> `22 passed`.
+
+### Explicitly not touched
+
+No model training, no new AWS resources, GCP extension, correlation,
+observability, CLI/dashboard.
+
 ## Heuristic Scoring, Split From the Canvas Model Half (2026-09-15, session 4)
 
 Next in the build order: confidence-scoring, deliberately split into two
