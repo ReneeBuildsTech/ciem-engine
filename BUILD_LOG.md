@@ -1,5 +1,75 @@
 # Build Log -- ciem-engine
 
+## Effective-Permissions Prerequisite Layer (2026-09-15)
+
+Scope for this session was narrow on purpose: effective-permissions
+computation had to exist and be proven correct before anything downstream
+(safe-simulation, confidence-scoring, the GCP hierarchy extension) gets
+built on top of it. Nothing else was touched.
+
+### Found before writing any code: this repo already existed
+
+The instructions for this session read like a fresh repo ("create a new
+repo `ciem-engine`"), but `/home/DENYLIST_ENTRY_19/ciem-engine` already had 3
+commits on `origin/main`, real `identity-fixtures` ingestion, and a
+deployed SageMaker Domain/Canvas app from the v0.1 scaffold session below.
+Flagged this to Renee before writing anything rather than either
+silently building a parallel structure or discarding real committed/
+deployed work. Chose: extend the existing package layout
+(`effective_permissions/`, `findings/` as packages, the existing
+`Finding`/`FindingType` model left untouched) rather than replacing it
+with the flat `models.py`/`effective_permissions.py`/`findings.py` shape
+the new instructions described literally -- the underlying data model
+(cloud-agnostic `Grant`/`PolicyStatement`) is what mattered, not the file
+layout.
+
+### What's real now
+
+- `ciem_engine/models.py` -- the cloud-agnostic shapes: `Cloud`, `Effect`,
+  `PolicyStatement` (`is_wildcard_admin()`), `Grant` (`is_admin_level()`),
+  `Identity`, `EffectivePermission`, `EffectivePermissionSet`
+  (`admin_level_grants()` / `non_admin_grants()`), `ShadowedGrantFinding`.
+  This supersedes the placeholder `EffectivePermissionSet` shape
+  (`granted_actions: set[str]`) that the v0.1 scaffold's stub carried --
+  that shape was a guess made before the real requirements existed, never
+  used by any implemented logic.
+- `ciem_engine/effective_permissions/compute.py` -- `resolve_grants()`
+  and `compute_effective_permissions()`, replacing the
+  `NotImplementedError` stub. Genuine union across every direct grant and
+  every group-inherited grant, never single-policy evaluation; explicit
+  Deny overrides Allow for the same (action, resource) pair. This is the
+  real finding the whole layer exists to catch: a narrow, individually-
+  correct policy statement (verified via `aws iam simulate-custom-policy`)
+  had zero practical effect because the identity also belonged to a group
+  carrying `AdministratorAccess`.
+- `ciem_engine/findings/shadowed.py` -- `detect_shadowed_grants()`, its
+  own finding category rather than a scored unused-permission candidate,
+  because the recommendation is categorically different ("address the
+  broad grant" vs. "trim this narrow policy").
+- `tests/test_effective_permissions.py` -- 4 tests, inline fixtures only
+  (no real dataset yet, per explicit scope): union+provenance,
+  Deny-overrides-Allow, the real-world shadowed-grant case (exactly one
+  finding, correct narrow/broad source names and shadowed actions), and
+  no finding when no admin-level grant is present. Full suite (9 tests,
+  including the pre-existing real-ingestion tests) passes:
+  `python -m pytest tests/ -q` -> `9 passed`.
+- `pyproject.toml` -- bumped `requires-python` to `>=3.11` (repo's venv
+  is already 3.12, no compatibility issue), added `pytest-cov` to dev
+  deps, added the `ciem-engine` console script pointing at a new
+  `cli.py` stub (`main()` prints a one-line status message -- verified
+  working after `pip install -e ".[dev]"`).
+
+### Explicitly not touched
+
+Safe-simulation, confidence-scoring, GCP hierarchy walking beyond the
+`hierarchy_level` field already on `Grant`, real `identity-fixtures`
+wiring into the effective-permissions path, Prometheus/Grafana
+instrumentation, systemd deployment. All per this session's explicit
+scope boundary -- see `docs/ARCHITECTURE.md`'s non-negotiable #1 section
+for the updated acceptance target (wiring the real dataset in and
+validating against the 18 `shadow_permission` identities) carried forward
+to next session.
+
 ## v0.1 Scaffold (2026-09-06)
 
 Standalone repo, platform sibling to `multicloud-identity-governance`.

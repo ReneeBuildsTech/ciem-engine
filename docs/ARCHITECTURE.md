@@ -11,19 +11,34 @@ Standalone repo, platform sibling to `multicloud-identity-governance`
 
 ### 1. Effective-permissions computation as a prerequisite
 
-`ciem_engine/effective_permissions/compute.py`. Every identity's
-effective permission set (union of every attached policy + every group's
-policies) is computed *before* scoring or simulation ever runs on that
-identity -- not derived ad hoc inside a scoring function. Interface is
-real now (`EffectivePermissionSet`, `compute_effective_permissions()`);
-the union logic itself is next-session work.
+`ciem_engine/effective_permissions/compute.py`, built on the
+cloud-agnostic `Grant`/`PolicyStatement`/`Identity` shapes in
+`ciem_engine/models.py`. Every identity's effective permission set (union
+of every attached policy + every group's policies) is computed *before*
+scoring or simulation ever runs on that identity -- not derived ad hoc
+inside a scoring function. `resolve_grants()` combines direct grants with
+every group-inherited grant (re-tagged `via_group` for provenance);
+`compute_effective_permissions()` unions every (action, resource) pair
+across all of them, with an explicit Deny anywhere overriding an Allow
+for the same pair. `findings/shadowed.py`'s `detect_shadowed_grants()` is
+built directly on this output -- see "Why shadowed_grant is its own
+finding type" below.
 
-**Acceptance target**: identity-fixtures' 18 `shadow_permission`
-identities must resolve to an `AdministratorAccess`-equivalent effective
-set, and everyone else to their narrow role-scoped set. That dataset was
-purpose-built to make this the only way to tell the two apart -- if a
-simpler approach (e.g. "does the identity have a narrow policy that looks
-sufficient") passes, the computation is wrong.
+**Real now, proven against inline fixtures** (`tests/test_effective_permissions.py`):
+union of direct + group-inherited grants with provenance, explicit-Deny-
+overrides-Allow, and the real-world shadowed-grant case (a narrow,
+individually-correct grant fully covered by a group's `AdministratorAccess`).
+
+**Acceptance target for next session**: wire in the real
+`identity-fixtures` dataset (mapping its roster/identity_map rows into
+`Identity`/`Grant` objects) and confirm the 18 `shadow_permission`
+identities resolve to an `AdministratorAccess`-equivalent effective set
+via `detect_shadowed_grants()`, with everyone else producing zero
+shadowed-grant findings. That dataset was purpose-built to make this the
+only way to tell the two apart -- if a simpler approach (e.g. "does the
+identity have a narrow policy that looks sufficient") passes, the
+computation is wrong. This session deliberately used inline fixtures
+only, so this remains unverified against the real dataset until then.
 
 ### 2. Safe-simulation
 
@@ -89,6 +104,16 @@ would be misleading (it would score as "definitely keep," which is true
 but beside the point -- the actual finding is the broad grant, not this
 permission's usage). `Finding.confidence` is `None` for this type by
 design.
+
+Two representations exist side by side on purpose: `FindingType.SHADOWED_GRANT`
+on the generic `Finding` dataclass (for whenever a future reporting layer
+folds all finding types into one shared shape), and the more detailed
+`ShadowedGrantFinding` dataclass in `ciem_engine/models.py` (`identity_id`,
+`narrow_grant_source`, `broad_grant_source`, `shadowed_actions`, `note`),
+which is what `findings/shadowed.py`'s `detect_shadowed_grants()` actually
+produces -- `Finding.permission` is a single string and can't carry a
+tuple of shadowed actions plus two named grant sources, so the detector
+needed its own richer shape rather than forcing the generic one.
 
 ## AIF-C01 tie-ins -- room reserved, not built
 
