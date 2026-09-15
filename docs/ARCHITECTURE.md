@@ -99,9 +99,26 @@ guessed at here.
   model exists. `HeuristicScore.signals` keeps the named sub-signals
   inspectable -- a confidence number with no signals behind it isn't
   explainable, it's just a number.
+
+  **Real now, with the same v1 boundary as safe-simulation**: verified
+  against real identity-fixtures data (`tests/test_scoring.py`), but
+  last-used/usage-frequency are only decidable for a wildcard
+  admin-level candidate (`permission="*"`), using the same "admin-tell
+  actions" signal `simulation/simulate.py` uses. A narrow named-policy
+  candidate reports `verifiable=False`, `confidence=None` -- not a false
+  low-confidence "safe to remove" -- for the identical reason
+  narrow-grant simulation is unverifiable: no policy-to-real-action
+  catalog exists anywhere in identity-fixtures. Role-baseline deviation
+  is computed differently: it's a comparison of this identity's overall
+  real-activity volume against `role_title` peers, which never needs to
+  match a specific permission to a specific real action, so it's
+  reported (in `signals`, not folded into `confidence`) for both
+  candidate types whenever at least 2 peers share the role_title.
 - **Model** (SageMaker Canvas, trained on identity-fixtures' activity
   data): `score_with_model()` returns a `ScoringOutcome` carrying both
-  scores plus a `disagreement` flag.
+  scores plus a `disagreement` flag. Still a stub -- deferred to a
+  follow-up session per the split explicitly called for once the
+  heuristic half's real-data shape was settled.
 
 **Why disagreement isn't auto-resolved**: averaging or preferring one
 score over the other throws away the information that the two methods

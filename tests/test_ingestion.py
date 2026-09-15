@@ -51,11 +51,16 @@ def test_shadowed_grant_is_a_distinct_finding_type_not_scored_like_unused():
 
 
 def test_stub_modules_raise_not_implemented_rather_than_silently_doing_nothing():
-    # effective_permissions and simulation are real now (see
-    # tests/test_effective_permissions.py and tests/test_simulation.py) --
-    # scoring remains a next-session stub and should fail loudly if
-    # called, not return an empty/fake result that looks like it worked.
-    from ciem_engine.scoring import score_heuristic
+    # effective_permissions, simulation, and the heuristic half of scoring
+    # are real now (see tests/test_effective_permissions.py,
+    # tests/test_simulation.py, tests/test_scoring.py) -- the SageMaker
+    # Canvas model half of scoring remains a next-session stub and should
+    # fail loudly if called, not return an empty/fake result that looks
+    # like it worked.
+    from ciem_engine.scoring import HeuristicScore, score_with_model
 
+    stub_heuristic_score = HeuristicScore(
+        identity_id="EMP0001", permission="s3:GetObject", confidence=0.5, signals={}
+    )
     with pytest.raises(NotImplementedError):
-        score_heuristic("EMP0001", "s3:GetObject", None, None)
+        score_with_model(stub_heuristic_score, None)

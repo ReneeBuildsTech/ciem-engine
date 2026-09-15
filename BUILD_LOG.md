@@ -1,5 +1,82 @@
 # Build Log -- ciem-engine
 
+## Heuristic Scoring, Split From the Canvas Model Half (2026-09-15, session 4)
+
+Next in the build order: confidence-scoring, deliberately split into two
+sessions -- this one is the rules-based heuristic only, the SageMaker
+Canvas model half stays deferred until this half's real-data shape was
+settled. Same "extend, don't replace" and "stop and report before
+guessing at a schema" rules as the prior three sessions.
+
+### Found before writing any code: `scoring/` stub shape, and the same narrow-grant gap, confirmed rather than assumed
+
+`scoring/model.py`'s `ScoringOutcome` dataclass was already real in
+shape: `heuristic: HeuristicScore`, `model: ModelScore | None` (degrades
+to heuristic-only, not to nothing), `disagreement: bool` -- structurally
+prevents averaging by never exposing a blended confidence field at all.
+`scoring/heuristic.py`'s `score_heuristic()` was a `NotImplementedError`
+stub.
+
+Checked (rather than assumed) whether the narrow-grant namespace gap
+found in the last two sessions applies here too: it does, for the same
+reason. `last_used`/`usage_frequency` tied to a *specific* permission
+require matching that permission's real IAM actions against
+`activity.parquet`'s `permission_used` column -- undecidable for a narrow
+named-policy grant (`permission="EngineeringS3ReadWrite"`), same as
+safe-simulation. But `role-baseline deviation` turned out to be a
+genuinely different case: comparing an identity's overall real-activity
+volume against `role_title` peers never needs to match a specific
+permission to a specific action at all, so it's computable for *any*
+candidate, narrow or wildcard. Checked real peer-group sizes before
+writing tests: `IAM Administrator` has 4 AWS-eligible peers,
+`Security Manager` has 2, `QA Engineer` has 4, but `Chief Information
+Security Officer` has exactly 1 (`EMP0495` is identity-fixtures' sole
+CISO) -- no peer group to baseline against, handled as `None`/omitted
+rather than a fabricated baseline of one.
+
+### What's real now
+
+- `HeuristicScore` gained `verifiable: bool` (mirroring
+  `SimulationResult.verifiable`) and `confidence` is now `float | None`.
+  For a wildcard admin-level candidate, `confidence` is built from real
+  admin-tell-action recency + frequency (same `ADMIN_TELL_EVENT_NAMES`
+  `simulate.py` defines -- imported from there rather than redefined, to
+  keep the one real usage signal this dataset encodes in one place). For
+  a narrow named-policy candidate, `verifiable=False`,
+  `confidence=None` -- never a false low-confidence "safe to remove".
+- `role_baseline_activity_percentile` is reported in `signals` for
+  *both* candidate types, whenever the identity has 2+ AWS-eligible peers
+  sharing its `role_title` -- deliberately NOT folded into the wildcard
+  candidate's `confidence` number, since it measures overall activity
+  level, not admin-tell usage specifically; averaging it in would let a
+  generally-busy identity who never touches admin-tell actions pull its
+  own removal-confidence down for the wrong reason. Documented as a
+  deliberate exclusion in `heuristic.py`'s docstring, not an oversight.
+
+### Tests
+
+`tests/test_scoring.py`, all against real identity-fixtures data: all 18
+shadow_permission identities score `confidence=1.0` on the admin grant;
+the 4 legit-admins with real admin-tell activity score `<= 0.5`; the same
+2 legit-admins from the simulation session's known heuristic gap
+(`EMP0435`, `EMP0495` -- zero admin-tell activity in the window) score
+`1.0` too, consistent with that documented limitation, not silently
+diverging from it; a narrow-grant candidate reports `verifiable=False`,
+`confidence=None`; role-baseline signal present with sufficient peers,
+absent for the sole-CISO case. Two `ScoringOutcome` tests confirm the
+disagreement guard: `disagreement=True` with no blended `confidence`/
+`combined_confidence` attribute ever exposed, and a `model=None`
+heuristic-only degrade path. Updated `tests/test_ingestion.py`'s
+stub-check to point at `score_with_model()` (still a real stub) instead
+of `score_heuristic()` (no longer one). Full suite:
+`python -m pytest tests/ -q` -> `22 passed`.
+
+### Explicitly not touched
+
+SageMaker Canvas model integration (deferred to a follow-up session, per
+the explicit two-session split for this build-order item), GCP
+extension, correlation, observability, CLI/dashboard.
+
 ## Safe-Simulation, Scoped to What Real Data Can Verify (2026-09-15, session 3)
 
 Next in the build order after effective-permissions: safe-simulation.
