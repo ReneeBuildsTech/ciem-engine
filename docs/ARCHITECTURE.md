@@ -29,16 +29,19 @@ union of direct + group-inherited grants with provenance, explicit-Deny-
 overrides-Allow, and the real-world shadowed-grant case (a narrow,
 individually-correct grant fully covered by a group's `AdministratorAccess`).
 
-**Acceptance target for next session**: wire in the real
-`identity-fixtures` dataset (mapping its roster/identity_map rows into
-`Identity`/`Grant` objects) and confirm the 18 `shadow_permission`
-identities resolve to an `AdministratorAccess`-equivalent effective set
-via `detect_shadowed_grants()`, with everyone else producing zero
-shadowed-grant findings. That dataset was purpose-built to make this the
-only way to tell the two apart -- if a simpler approach (e.g. "does the
-identity have a narrow policy that looks sufficient") passes, the
-computation is wrong. This session deliberately used inline fixtures
-only, so this remains unverified against the real dataset until then.
+**Acceptance target -- met, verified against the real dataset**: all 18
+`identity-fixtures` `shadow_permission` identities resolve to a
+shadowed-grant finding against their `AdministratorAccess`-equivalent
+group membership, and (checked across the entire ~243-identity
+AWS-eligible roster) nobody else does -- including the 6-person
+"legit admin" cohort, which exists specifically to catch an overly
+aggressive detector. See `ciem_engine/ingestion/aws_grants.py` for the
+roster->`Identity`/`Grant` adapter (identity-fixtures only names
+policies/groups, it never defines real IAM statement content, so two
+naming-based interpretation calls were made there rather than fabricating
+a policy catalog -- documented in that module's docstring and in
+`BUILD_LOG.md`'s second session entry). `tests/test_effective_permissions.py`
+is the proof: `python -m pytest tests/ -q` -> `9 passed`.
 
 ### 2. Safe-simulation
 

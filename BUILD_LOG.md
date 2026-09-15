@@ -1,5 +1,97 @@
 # Build Log -- ciem-engine
 
+## Real Dataset Wired Into Effective-Permissions Tests (2026-09-15, session 2)
+
+Follow-on to the session below: swap the inline test fixtures for the
+real `identity-fixtures` dataset, and prove the acceptance target that
+session's `docs/ARCHITECTURE.md` update deferred -- all 18 planted
+`shadow_permission` identities correctly detected, none of the 6-person
+"legit admin" cohort false-positived.
+
+### Found before writing any code: identity-fixtures has no policy-statement content at all
+
+Inspected the real interface first, as asked, rather than re-deriving it:
+`identity_fixtures.loaders.load_roster/load_identity_map/load_activity/
+load_ground_truth` were already proven working via the existing
+`ingestion/fixtures_source.py`. But `roster.csv`'s `aws_iam_groups` /
+`aws_iam_policies` columns are **opaque policy/group names only** --
+`infra-administrators`, `EngineeringS3ReadWrite`, `IAMAdminScopedPolicy`,
+etc. -- never actual IAM actions/resources. Checked the public loader
+API, the shipped data files, and the internal `identity_fixtures/
+generation/` source that built the CSVs: no policy catalog exists
+anywhere. The `infra-administrators` -> `AdministratorAccess` link is
+stated only as English prose in `ground_truth.notes` (the answer key),
+never as structured data.
+
+This meant last session's `Grant`/`PolicyStatement` model (which expects
+real actions/resources) couldn't be populated from the real dataset
+without inventing content identity-fixtures never defined. Flagged this
+to Renee rather than fabricating a policy catalog. Two decisions came
+back:
+
+1. **Policy name as the action token** -- each named direct policy
+   becomes a `Grant` with one `PolicyStatement(actions=(policy_name,),
+   resources=("*",))`. Honest about what's actually knowable from this
+   dataset; `ShadowedGrantFinding.shadowed_actions` therefore contains
+   policy names (e.g. `EngineeringS3ReadWrite`), not real IAM action
+   strings, for this dataset. `infra-administrators` maps to a real
+   `Grant(source_name="AdministratorAccess", ...)` with a genuine
+   wildcard statement -- a name-level fact already encoded in
+   `Grant.is_admin_level()`, not fabricated.
+2. **`IAMAdminScopedPolicy` / `SecurityToolingPolicy` treated as
+   admin-level by name.** These are the direct policies held by the
+   6-person legit-admin cohort (IAM Administrators, Security Managers,
+   the CISO). Without this, the cohort is topologically identical to the
+   18 shadow cases (same group + one narrow-named direct policy) -- the
+   *only* real distinguishing signal in the dataset is elevated-action
+   *usage* in `activity.parquet`, which is out of scope this session.
+   Treating these two policy names as wildcard-admin by their own naming
+   convention is a role/name-based inference, not something backed by
+   real IAM policy JSON -- documented plainly as exactly that in
+   `ingestion/aws_grants.py`'s docstring.
+
+Built `ciem_engine/ingestion/aws_grants.py` (`build_identities()`,
+`GROUP_POLICIES`) implementing both decisions, added to `ingestion`'s
+public exports.
+
+### Tests -- 3 of 4 swapped to real data, 1 stays inline on purpose
+
+`tests/test_effective_permissions.py` now:
+- Union + provenance test runs against real `EMP0146` (a shadow_permission
+  case) instead of synthetic grants.
+- **Deny-overrides-Allow stays on inline fixtures** -- identity-fixtures
+  never plants an explicit Deny statement anywhere in the real dataset
+  (policies are name-only and Allow-shaped throughout), so there is no
+  real-data equivalent to swap in. This is a pure engine-correctness
+  property, not a planted scenario. Documented in the test file itself
+  rather than silently deviating from the "replace all 4" instruction.
+- New: all 18 real shadow_permission identities produce a shadowed-grant
+  finding, with a real bug caught in my own test along the way -- some
+  identities (e.g. `EMP0074`) hold *two* narrow direct policies
+  (`EngineeringS3ReadWrite` + `EngineeringCloudWatchLogs`), each
+  independently shadowed, so the detector correctly emits 2 findings, not
+  1. My first draft asserted `len(findings) == 1` and failed; fixed the
+  test's assumption, not the detector -- the detector was right.
+  Strengthened further with a whole-roster check: across all ~243
+  AWS-eligible identities, exactly the 18 planted identities are ever
+  flagged, nobody else.
+- New: the 6-person legit-admin cohort (derived structurally as
+  `infra-administrators` members minus the shadow_permission set, not
+  hardcoded) produces zero shadowed-grant findings.
+
+Ground truth (`identity_fixtures.load_ground_truth`) is used directly in
+the test file to build expected-value sets -- a legitimate evaluation-
+side use per its own docstring, distinct from `ciem_engine.ingestion`,
+which still deliberately never re-exports it (existing test
+`test_ingestion_does_not_expose_ground_truth` still passes, unchanged).
+
+Full suite: `python -m pytest tests/ -q` -> `9 passed`.
+
+### Explicitly not touched
+
+Safe-simulation, scoring, correlation, observability, GCP hierarchy
+walking. Same boundary as last session.
+
 ## Effective-Permissions Prerequisite Layer (2026-09-15)
 
 Scope for this session was narrow on purpose: effective-permissions
