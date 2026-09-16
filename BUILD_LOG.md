@@ -1,5 +1,136 @@
 # Build Log -- ciem-engine
 
+## Pipeline Orchestrator + Real Observability (2026-09-17, session 11)
+
+Non-negotiable #5, untouched since v0.1's scaffold -- `observability/
+metrics.py`'s four metrics were registered but never called from real
+code, because nothing before this session called the full chain end to
+end (every prior session tested one module in isolation). Task 0 was to
+build that missing orchestrator first, since instrumentation needs
+something real to instrument.
+
+### Found before writing any code: the metrics really were dead code
+
+`grep`'d for every `record_*`/`push_metrics` call across `src/`: zero
+hits outside `observability/__init__.py`'s own re-exports. Confirmed the
+gap was real, not assumed.
+
+### Found before writing any code: MIG's real Prometheus/Pushgateway pattern
+
+Read the actual k8s manifests, not just `scripts/metrics.py`'s
+docstring. `k8s/pushgateway/deployment.yaml` exposes Pushgateway as a
+NodePort (30091) specifically so MIG's host-side systemd-timer processes
+(not in-cluster pods) can reach it from this same VM --
+`k8s/prometheus/configmap.yaml` scrapes that one static target with
+`honor_labels: true`, so any `job` label a pusher sets survives as-is.
+ciem-engine is also a host-side process on the same VM, so it can push
+to the exact same Pushgateway MIG already uses, and Prometheus picks it
+up with zero MIG-side changes -- confirmed this is the right pattern to
+match, not a different one to invent. `k8s/grafana/dashboard.json`
+("MIG - Reconciliation Observability") has no ciem-engine panel and is
+scoped as MIG's own -- a real, undone gap for the future CLI/dashboard
+session, not fabricated or worked around here.
+
+### Task 0: `ciem_engine/pipeline.py`, the first real end-to-end entry point
+
+`run_pipeline(cloud, identity_ids)` chains ingest -> effective-
+permissions -> shadowed-grant/binding detection -> safe-simulation ->
+heuristic scoring -> real `Finding` objects. No new detection logic --
+every step calls a function a prior session already built and tested.
+Kept deliberately bounded per the task's explicit warning against
+"scanning everything": for AWS and GCP humans, only identities
+`detect_shadowed_grants()`/`detect_shadowed_bindings()` already flag get
+a broad-grant-removal candidate (`permission="*"`) simulated and scored,
+attached to the finding since "address the broad grant" is that
+finding's own stated recommendation. For GCP service accounts,
+additionally every permission the SA's own bound role actually grants
+(read from `compute_gcp_effective_permissions()`'s own output) gets a
+real per-permission check -- the one population sessions 7-9 already
+proved genuinely verifiable at this granularity. Deliberately did NOT
+build an auto-scan of every narrow grant across the whole roster as an
+`UNUSED_PERMISSION_CANDIDATE` probe -- every prior scoring/simulation
+session built those as ask-about-one-candidate utilities; deciding which
+arbitrary candidates are worth auto-surfacing would be new detection
+logic, which this task explicitly ruled out.
+
+Sanity-checked against real data before writing tests: `sa-cicd-deploy`
+(`roles/storage.objectAdmin`, 10 real permissions) produces exactly 10
+`UNUSED_SERVICE_ACCOUNT_KEY` findings, 9 at `confidence=1.0`/
+`verified_safe=True` and exactly one (`storage.objects.get`, the
+permission this SA's real activity actually exercises) at
+`confidence=0.0`/`verified_safe=False` -- matches session 9's
+investigation exactly, real per-permission granularity, not a per-role
+guess.
+
+### Two real modeling gaps found and fixed while building this
+
+Both because nothing before this session needed a real per-cloud metrics
+breakdown:
+
+- `shadowed_grant_to_finding()` (session 10) mapped both clouds'
+  `ShadowedGrantFinding` onto the same `FindingType.SHADOWED_GRANT` --
+  harmless for correlation (its only consumer so far, which never needed
+  to distinguish clouds) but wrong for per-type metrics, which need
+  `shadowed_grant` (AWS) and `shadowed_binding` (GCP) as genuinely
+  separate labels. Added `FindingType.SHADOWED_BINDING` (GCP's own real
+  vocabulary -- matches `detect_shadowed_bindings()`'s own name and
+  identity-fixtures' `gcp_shadowed_binding` case_type) and an optional
+  `finding_type` parameter on the adapter, defaulting to the original
+  value -- confirmed session 10's existing tests still pass unchanged.
+- Added `FindingType.UNUSED_SERVICE_ACCOUNT_KEY`, borrowing identity-
+  fixtures' own ground-truth vocabulary rather than inventing a new name.
+  Populated purely from `score_gcp_heuristic()`'s existing per-permission
+  service-account output (session 8) -- no new detection algorithm.
+
+### What's real now
+
+- `ciem_engine/findings/types.py` -- `FindingType.SHADOWED_BINDING`,
+  `FindingType.UNUSED_SERVICE_ACCOUNT_KEY`; `shadowed_grant_to_finding()`
+  gained an optional `finding_type` parameter.
+- `ciem_engine/pipeline.py` (new) -- `run_pipeline()`, described above.
+  Calls `observability.metrics.record_recommendation()` for every
+  finding (by its real `finding_type`/`confidence`) and
+  `record_simulation()` for every real (verifiable) simulation outcome,
+  then `push_metrics(job_name=f"ciem_engine_{cloud.value}")` once per
+  call. **Distinct job names per cloud, not one shared name** --
+  `push_to_gateway()` REPLACES a job's whole metric group on each push
+  (MIG's own `scripts/metrics.py` docstring already warns about this),
+  and AWS/GCP runs are expected to happen as separate process
+  invocations in real use (matching MIG's own model) -- one shared job
+  name would let a later GCP run silently erase an earlier AWS push.
+  `record_scoring_disagreement()` is never called -- no Canvas model
+  exists on either cloud (sessions 5, 9), so there is no real
+  disagreement this pipeline could ever produce; the metric stays
+  registered and ready, genuinely unexercised.
+
+### Tests
+
+`tests/test_pipeline.py`, all against real identity-fixtures data, no
+mocking: `EMP0146` (AWS) and `EMP0011` (GCP) each produce their real,
+already-known shadowed finding with real confidence/verified_safe;
+unknown identity_ids and identities with no real finding correctly
+produce nothing; `sa-cicd-deploy` produces exactly 10
+`UNUSED_SERVICE_ACCOUNT_KEY` findings with the exact real per-permission
+split session 9 already found; a plain GCP human produces nothing; an
+unsupported cloud raises. Metric tests use before/after deltas on the
+real global Prometheus registry (a shared process-wide singleton, so
+delta assertions are the correct approach, not absolute values) --
+confirmed AWS increments `shadowed_grant` and `safe` outcome counters,
+GCP increments `shadowed_binding`/`unused_service_account_key`
+specifically (never `shadowed_grant`), and the confidence histogram
+observes a real value. `CIEM_PUSHGATEWAY_URL` is unset in this
+environment (confirmed, not assumed) so `push_metrics()` inside
+`run_pipeline()` is a real no-op in every test, never a live network
+call. Full suite: `python -m pytest tests/ -q` -> `60 passed`.
+
+### Explicitly not touched
+
+The real CLI/dashboard (argument parsing, subcommands, user-facing
+interface), live-account proof (no real push to the k3s Pushgateway
+attempted), further MIG correlation work, AWS/GCP detection logic beyond
+the two `FindingType` additions this session's metrics genuinely needed,
+Grafana panel work (real, undone, flagged above).
+
 ## MIG Correlation -- Real Join Logic, Blocked on a Real Identity-Population Gap (2026-09-17, session 10)
 
 Non-negotiable #4, never touched before this session. Task explicitly

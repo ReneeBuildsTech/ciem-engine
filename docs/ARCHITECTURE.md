@@ -402,13 +402,94 @@ calibrate it against yet.
 
 ### 5. Observability parity from the start
 
-`ciem_engine/observability/metrics.py` -- **this one is real now**, not a
-stub. Mirrors MIG's own `scripts/metrics.py` push-to-Pushgateway pattern
-for portfolio consistency. Four metrics registered and ready to be called
-from scoring/simulation once those exist:
-`ciem_recommendations_generated_total`, `ciem_recommendation_confidence`,
-`ciem_simulation_outcomes_total` (simulated-safe rate = `safe / (safe +
-would_break)`), `ciem_scoring_disagreements_total`.
+`ciem_engine/observability/metrics.py` -- registered since v0.1. Four
+metrics: `ciem_recommendations_generated_total`,
+`ciem_recommendation_confidence`, `ciem_simulation_outcomes_total`
+(simulated-safe rate = `safe / (safe + would_break)`),
+`ciem_scoring_disagreements_total`. Until this session, none of them had
+ever actually been called from real code -- there was no real end-to-end
+entry point to instrument (every session tested one module in
+isolation). See `ciem_engine/pipeline.py` below.
+
+**`ciem_engine/pipeline.py`'s `run_pipeline(cloud, identity_ids)`** --
+new this session, the prerequisite for real instrumentation and the
+first real, callable end-to-end entry point this repo has had: ingest ->
+effective-permissions -> shadowed-grant/binding detection ->
+safe-simulation -> heuristic scoring -> real `Finding` objects, for
+either cloud. No new detection logic -- every step calls a function a
+prior session already built and tested; this module only wires them in
+the order non-negotiables #1-#3 require. Deliberately bounded, not
+"scan everything": for AWS and GCP humans, only identities
+`detect_shadowed_grants()`/`detect_shadowed_bindings()` already flag get
+a broad-grant-removal candidate simulated/scored (permission `"*"`,
+the same candidate every prior simulation/scoring session validated,
+attached to the `SHADOWED_GRANT`/`SHADOWED_BINDING` finding since
+"address the broad grant" is that finding's own stated recommendation).
+For GCP service accounts, additionally every permission the SA's own
+bound role actually grants (from `compute_gcp_effective_permissions()`'s
+own output, not a separate scan) gets a real per-permission check,
+labeled `UNUSED_SERVICE_ACCOUNT_KEY` -- the one population sessions 7-9
+found genuinely verifiable at this granularity. Auto-enumerating every
+narrow grant across the whole roster as an `UNUSED_PERMISSION_CANDIDATE`
+probe was deliberately NOT built -- deciding which arbitrary candidates
+are worth auto-surfacing would be new detection logic, not wiring.
+
+Two real gaps in the existing model surfaced and fixed while building
+this, both because nothing before this session needed a real per-cloud
+metrics breakdown:
+- `shadowed_grant_to_finding()` mapped both clouds' `ShadowedGrantFinding`
+  onto the same `FindingType.SHADOWED_GRANT` value (fine for
+  correlation, session 10's only consumer, which never needed to tell
+  clouds apart). Added `FindingType.SHADOWED_BINDING` (GCP's own real
+  vocabulary, matching `detect_shadowed_bindings()`'s own name and
+  identity-fixtures' `gcp_shadowed_binding` ground truth) and an
+  optional `finding_type` parameter, defaulting to the original value so
+  every existing caller/test is unaffected.
+- Added `FindingType.UNUSED_SERVICE_ACCOUNT_KEY`, borrowing
+  identity-fixtures' own ground-truth case_type name rather than
+  inventing new vocabulary -- populated purely from
+  `scoring/gcp_heuristic.py`'s existing per-permission service-account
+  scoring (session 8), restricted to `principal_type == "service_account"`
+  since humans stay unverifiable there.
+
+**MIG's real Prometheus/Pushgateway pattern, inspected directly before
+building anything** (not assumed from the ADR-level description):
+`k8s/pushgateway/deployment.yaml` exposes Pushgateway as a NodePort
+(30091) specifically so MIG's own host-side systemd-timer processes
+(not in-cluster pods) can reach it from this same VM;
+`k8s/prometheus/configmap.yaml` scrapes that one static target with
+`honor_labels: true`, so whatever `job` label a pusher sets is kept
+as-is. This means ciem-engine -- also a host-side process on the same
+VM, not a cluster pod -- can push to the exact same Pushgateway the same
+way MIG's `scripts/metrics.py` already does, and Prometheus picks it up
+automatically with zero MIG-side changes. `run_pipeline()` does exactly
+this, `push_metrics(job_name=f"ciem_engine_{cloud.value}")` -- **distinct
+job names per cloud, not one shared name**, because `push_to_gateway()`
+REPLACES a job's whole metric group on each push (MIG's own
+`scripts/metrics.py` docstring already warns about this) and AWS/GCP
+runs are expected to happen as separate process invocations in real use,
+matching MIG's own "fresh systemd-timer-invoked processes" model --
+sharing one job name would let a later GCP run silently erase an earlier
+AWS push. `record_scoring_disagreement()` is never called: there is no
+Canvas model on either cloud (sessions 5 and 9), so there is no real
+disagreement this pipeline could ever produce -- the metric stays
+registered and ready, genuinely unexercised, not faked.
+
+**Grafana: investigated, a real gap for the future dashboard session,
+not this one.** MIG's existing dashboard
+(`k8s/grafana/dashboard.json`, titled "MIG - Reconciliation
+Observability") has no ciem-engine panel and is scoped as MIG's own --
+plugging ciem-engine's metrics into a Grafana panel (new panel on that
+dashboard, or a new one) is real, undone work for the CLI/dashboard
+session, explicitly out of scope here. The metrics themselves are real
+and scrapeable by the same Prometheus instance the moment a run pushes
+them; nothing renders them yet.
+
+**Acceptance target -- met**: real AWS and GCP pipeline runs against
+real identity-fixtures data produce real `Finding` objects and real
+metric observations, verified by before/after deltas on the actual
+global Prometheus registry (not mocked). `tests/test_pipeline.py` is the
+proof: `python -m pytest tests/test_pipeline.py -q` -> `10 passed`.
 
 ## Why `shadowed_grant` is its own finding type, not a scored variant
 

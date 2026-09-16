@@ -37,6 +37,37 @@ class FindingType(str, Enum):
     is its own category."
     """
 
+    SHADOWED_BINDING = "shadowed_binding"
+    """GCP's own name for the exact same shadowed-grant relationship
+    (a narrow project/folder binding fully covered by a broader
+    folder/org binding on the same identity) -- named separately from
+    SHADOWED_GRANT because the rest of this codebase already treats them
+    as parallel-but-distinct (findings/shadowed.py vs. gcp_shadowed.py,
+    detect_shadowed_grants() vs. detect_shadowed_bindings(),
+    identity-fixtures' own gcp_shadowed_binding ground-truth vocabulary),
+    and pipeline.py's real per-cloud metrics need to tell the two apart.
+    Added this session (pipeline/observability) -- until now,
+    shadowed_grant_to_finding() mapped both clouds' ShadowedGrantFinding
+    onto the same SHADOWED_GRANT value, since nothing yet needed to
+    distinguish them by finding_type. Same non-scored rule as
+    SHADOWED_GRANT."""
+
+    UNUSED_SERVICE_ACCOUNT_KEY = "unused_service_account_key"
+    """GCP service-account key hygiene: a specific permission granted to
+    a service account that real gcp_activity shows zero/rare use of.
+    Borrows identity-fixtures' own ground-truth case_type name (see
+    gcp_ground_truth.csv) rather than inventing new vocabulary. Populated
+    purely from scoring/gcp_heuristic.py's existing per-permission
+    service-account scoring (see session 8's investigation) -- no new
+    detection algorithm, just a distinct label for a real, already-
+    computable signal restricted to principal_type == "service_account".
+    Deliberately NOT applied to a human's narrow permissions -- those stay
+    unverifiable (see gcp_heuristic.py's docstring), so labeling them at
+    all would misrepresent a real absence of evidence as a finding.
+    Scored on the same 0.0-1.0 scale as UNUSED_PERMISSION_CANDIDATE
+    (unlike SHADOWED_GRANT/SHADOWED_BINDING) -- "is this used" is exactly
+    the right question for this finding type."""
+
 
 @dataclass
 class Finding:
@@ -58,7 +89,9 @@ class Finding:
     regression. Never set directly by a scoring step."""
 
 
-def shadowed_grant_to_finding(shadowed: ShadowedGrantFinding) -> Finding:
+def shadowed_grant_to_finding(
+    shadowed: ShadowedGrantFinding, finding_type: FindingType = FindingType.SHADOWED_GRANT
+) -> Finding:
     """Adapter onto the generic Finding shape -- see this module's "Two
     representations exist side by side on purpose" note in
     docs/ARCHITECTURE.md. Needed because nothing upstream of this module
@@ -70,16 +103,25 @@ def shadowed_grant_to_finding(shadowed: ShadowedGrantFinding) -> Finding:
     Cloud-agnostic: ShadowedGrantFinding is the same dataclass for AWS
     and GCP results, so one adapter covers both.
 
+    `finding_type` defaults to SHADOWED_GRANT (this adapter's original
+    behavior, unchanged for existing callers) -- pass
+    FindingType.SHADOWED_BINDING explicitly for a GCP result.
+    ShadowedGrantFinding itself carries no cloud/hierarchy information to
+    infer this from, and last session's correlation work never needed the
+    distinction; pipeline.py (this session) does, since its per-cloud
+    metrics need `shadowed_grant` and `shadowed_binding` to be genuinely
+    separate labels, not the same one twice.
+
     `permission` is the comma-joined `shadowed_actions` (what's actually
     redundant), not `broad_grant_source` -- a deliberate choice, since
     Finding.permission's own contract is "the specific action/permission
     this finding is about." `confidence` stays None, matching
-    FindingType.SHADOWED_GRANT's documented "not scored on this scale"
-    rule -- this adapter must never invent a confidence number for a
-    finding type that by design doesn't have one."""
+    SHADOWED_GRANT/SHADOWED_BINDING's documented "not scored on this
+    scale" rule -- this adapter must never invent a confidence number for
+    a finding type that by design doesn't have one."""
     return Finding(
         identity_id=shadowed.identity_id,
-        finding_type=FindingType.SHADOWED_GRANT,
+        finding_type=finding_type,
         permission=", ".join(shadowed.shadowed_actions),
         confidence=None,
         rationale=(
