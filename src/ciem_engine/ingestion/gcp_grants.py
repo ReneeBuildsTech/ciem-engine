@@ -88,6 +88,7 @@ def build_gcp_identities(
                 cloud=Cloud.GCP,
                 direct_grants=[],
                 group_memberships=[],
+                principal_type=row.principal_type,
             )
             identities[row.principal_ref] = identity
         identity.direct_grants.append(

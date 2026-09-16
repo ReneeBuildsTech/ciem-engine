@@ -90,6 +90,14 @@ class Identity:
     cloud: Cloud
     direct_grants: list[Grant] = field(default_factory=list)
     group_memberships: list[str] = field(default_factory=list)
+    principal_type: str | None = None
+    """GCP only: "user" or "service_account", from gcp_iam_bindings.csv's
+    own principal_type column. None for AWS identities. Exists because
+    GCP's real activity data is scoped differently by principal type
+    (humans emit IAM-admin-tell events only; service accounts emit real
+    per-permission usage of their bound role) -- simulation needs to know
+    which schema it's reading before it can honestly decide whether a
+    narrow grant is verifiable at all. See simulation/gcp_simulate.py."""
 
 
 @dataclass(frozen=True)

@@ -43,6 +43,46 @@ a policy catalog -- documented in that module's docstring and in
 `BUILD_LOG.md`'s second session entry). `tests/test_effective_permissions.py`
 is the proof: `python -m pytest tests/ -q` -> `9 passed`.
 
+**GCP side -- real now, hierarchy-aware, not a flat-union reuse.** Real
+GCP IAM inheritance flows downward through org -> folder -> project
+(and, structurally, resource), the opposite direction of AWS's flat
+identity->group union, so this got a parallel resolution path rather
+than a shim over `compute.py`: `ciem_engine/effective_permissions/
+gcp_compute.py`'s `compute_gcp_effective_permissions()` expands every
+grant from its own hierarchy node down to every project it actually
+reaches, using a generic ancestor/descendant walk
+(`ciem_engine/hierarchy.py`'s `is_ancestor_or_self()`) over a plain
+parent-pointer map built from `identity_fixtures.generation.
+gcp_hierarchy` (see `ciem_engine/ingestion/fixtures_source.py`'s
+`ingest_gcp_from_fixtures()` -- that module and `generation.gcp_roles`
+are internal identity-fixtures modules, not part of its public loader
+surface, imported anyway because the org/folder/project topology and the
+real role-permission catalog exist nowhere else; flagged plainly in that
+file's docstring). `Grant` gained a `hierarchy_id` field to pair with the
+pre-existing `hierarchy_level`. `ciem_engine/findings/gcp_shadowed.py`'s
+`detect_shadowed_bindings()` mirrors `shadowed.py`'s admin/narrow split
+via the same `Grant.is_admin_level()`, with one addition GCP's structure
+requires: a narrow grant is only shadowed by a broad grant whose
+hierarchy node actually contains it (ancestor-or-self), not by any
+admin-level grant anywhere on the identity -- a broad grant on an
+unrelated branch of the org tree must not shadow a narrow grant
+elsewhere, even though this fixture's planted cases never happen to
+exercise that distinction (a synthetic regression test covers it, since
+the real data can't).
+
+**Acceptance target -- met, verified against the real dataset**: all 15
+`gcp_shadowed_binding` identities resolve to a shadowed-binding finding
+against their folder-level `roles/editor` grant, and nobody else does
+across every real GCP identity (human and service account); the 5-person
+"legit broad access" cohort (org-level `roles/iam.securityAdmin`, real
+enumerated permissions with no overlap with the narrow roles it
+coexists with) produces zero false positives.
+`tests/test_gcp_effective_permissions.py` is the proof:
+`python -m pytest tests/test_gcp_effective_permissions.py -q` ->
+`5 passed`. (This GCP work landed in a prior session but its
+`BUILD_LOG.md`/`docs/ARCHITECTURE.md` entries were missed at the time --
+backfilled here rather than left undocumented.)
+
 ### 2. Safe-simulation
 
 `ciem_engine/simulation/simulate.py`. A recommendation only becomes
@@ -89,6 +129,64 @@ simulation to real data does not exist today -- adding it (either in
 identity-fixtures as a v2 dataset addition, or as a ciem-engine-side AWS
 managed-policy reference) is a decision for a future session, not
 guessed at here.
+
+**GCP side -- investigated rather than assumed to share AWS's gap, and
+it doesn't split the same way.** `ciem_engine/simulation/gcp_simulate.py`'s
+`simulate_gcp_tightened_binding()`. Checked `gcp_activity.parquet`'s real
+shape (677 rows) before writing anything: verifiability turns out to
+depend on *which kind of principal* holds the grant, not just whether the
+permission is wildcard or narrow.
+
+- **Humans stay unverifiable for narrow grants, but for a different
+  reason than AWS.** Only 5 of 677 rows are `principal_type == "user"`,
+  and all 5 are Admin-Activity `method_name`s (`google.iam.admin.v1.
+  SetIamPolicy`, etc.) -- gcp_activity structurally never logs a human's
+  data-plane permission usage, matching real GCP's default audit-log
+  scope (`docs/SCHEMA.md`), not a missing policy-to-action catalog. A
+  narrow permission held by a human (e.g. a `gcp_shadowed_binding`
+  identity's own `roles/storage.objectViewer`) reports
+  `verifiable=False`, same honesty rule as AWS, different root cause --
+  kept distinct in the module's docstring since the two "fixes" (a
+  catalog vs. a log category the fixture doesn't model) aren't the same
+  thing.
+- **Service accounts ARE genuinely verifiable at the real per-permission
+  level -- the capability AWS's fictional policy names couldn't
+  support.** The other 672 rows all carry a real GCP permission string as
+  `method_name` (confirmed always a subset of that SA's own bound role's
+  `GCP_ROLE_CATALOG` entry, never something outside it), so a specific
+  candidate permission can be checked against real observed usage
+  directly. `Identity` gained a `principal_type` field (from
+  `gcp_iam_bindings.csv`'s own column) so this function can tell which
+  schema it's reading before deciding verifiability.
+- **Wildcard-admin removal (`permission="*"`)** uses the same admin-tell
+  mechanism as AWS, real methods this time
+  (`GCP_ADMIN_TELL_METHODS`, threaded through `GcpIngestedDataset` rather
+  than imported again downstream). Real finding, reported not smoothed
+  over: unlike AWS (where `infra-administrators` -> `AdministratorAccess`
+  is shared by both the shadow and legit-admin cohorts, giving a natural
+  safe/unsafe pair), GCP's two broad-grant cohorts hold *different* roles
+  -- the 15 `gcp_shadowed_binding` humans hold folder-level `roles/editor`
+  (a real wildcard), the 5-person legit-broad-access cohort holds
+  org-level `roles/iam.securityAdmin` (real enumerated permissions, never
+  literally `"*"`). Confirmed empirically: none of the 15 wildcard
+  holders show any `gcp_activity` at all, so there is no real planted
+  "wildcard grant actually exercised -> unsafe" case in this dataset.
+  The safe-removal path is proven against all 15 real cases; the
+  unsafe-removal branch is covered by one synthetic identity/activity
+  pair instead (documented as synthetic in the test, same rationale as
+  `test_effective_permissions.py`'s inline Deny-overrides-Allow case).
+
+**Acceptance target -- met, verified against the real dataset**: all 15
+`gcp_shadowed_binding` identities simulate their `roles/editor` grant
+safe to remove; a human's narrow project-level permission reports
+`verifiable=False`; a service account's actually-exercised permission
+(`sa-cicd-deploy`'s `storage.objects.get`) simulates unsafe, while a
+different permission its same role grants but never uses
+(`storage.objects.delete`) simulates safe -- real per-permission
+verification, not just per-role; all 5 `unused_service_account_key` SAs
+(zero `gcp_activity` rows each) simulate safe.
+`tests/test_gcp_simulation.py` is the proof:
+`python -m pytest tests/test_gcp_simulation.py -q` -> `8 passed`.
 
 ### 3. Confidence-scored recommendations -- hybrid, not blended
 

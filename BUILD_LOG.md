@@ -1,5 +1,176 @@
 # Build Log -- ciem-engine
 
+## GCP Safe-Simulation -- Verifiability Splits by Principal Type, Not by Cloud (2026-09-16, session 7)
+
+Next in the GCP build order after effective-permissions/shadowed-binding
+detection (session 6, below -- whose own BUILD_LOG/ARCHITECTURE entries
+were missed at the time and are backfilled in this same commit). Task
+explicitly asked: check whether GCP's narrow-grant simulation gap is the
+same as AWS's before assuming either way, since GCP's role catalog
+(unlike AWS's fictional policy names) carries real, Google-documented
+permission strings.
+
+### Found before writing any code: it's not the same gap, and it splits by principal type, not by cloud
+
+Inspected `gcp_activity.parquet`'s real shape first (677 rows,
+`event_id, principal_ref, principal_type, event_time, method_name,
+resource_type, resource_id`). Two populations, confirmed empirically:
+
+- **5 rows are `principal_type == "user"`**, all carrying an
+  Admin-Activity `method_name` (`google.iam.admin.v1.SetIamPolicy`, etc.)
+  with `resource_type == "iam_policy"` -- never a data-plane permission.
+  Per `docs/SCHEMA.md`, this is deliberate and mirrors real GCP (no
+  default data-plane audit logging), not a fixture gap. So a human's
+  narrow project-level binding (e.g. `roles/storage.objectViewer`)
+  remains unverifiable here too -- same honest `verifiable=False` outcome
+  as AWS's narrow-grant gap, but for a genuinely different reason (a
+  missing log *category* the fixture deliberately doesn't model, not a
+  missing policy-to-action *catalog* -- worth keeping distinct since the
+  fix for one wouldn't touch the other).
+- **672 rows are `principal_type == "service_account"`**, and every one
+  carries a real GCP permission string as `method_name`
+  (`storage.objects.get`, `bigquery.datasets.get`,
+  `logging.logEntries.list`, ...). Checked all 12 service accounts
+  individually: every observed permission is always a subset of that
+  SA's own bound role's real `GCP_ROLE_CATALOG` entry, never something
+  outside it, and the 5 planted `unused_service_account_key` SAs show
+  exactly zero activity rows each (clean signal, no ambiguity). This
+  means a *specific* narrow permission -- not just a wildcard -- can be
+  checked against real observed usage for a service account. Confirmed
+  the granularity is real, not coincidental: `sa-cicd-deploy` holds
+  `roles/storage.objectAdmin` (10 permissions) but its activity only ever
+  shows `storage.objects.get` -- `storage.objects.delete` is genuinely
+  granted-but-unused, checkable at the real-permission level. This is the
+  capability AWS's fictional policy names structurally couldn't support.
+
+Also checked (rather than assumed) whether the wildcard-admin path's
+AWS-mirroring shape holds for GCP: it does for the "safe" direction, but
+not symmetrically. All 15 wildcard-grant holders in this dataset (`roles/
+editor`, folder-level) are exactly the 15 `gcp_shadowed_binding` humans,
+and none show any `gcp_activity` at all -- confirmed by set intersection.
+Unlike AWS, where `infra-administrators` -> `AdministratorAccess` is
+shared by both the shadow_permission and legit-admin cohorts (giving a
+natural safe/unsafe pair to test), GCP's 5-person legit-broad-access
+cohort holds a *different* role entirely (`roles/iam.securityAdmin`, real
+enumerated permissions, never a literal `"*"`) -- so there is no real
+planted "wildcard grant actually exercised" case anywhere in this
+dataset. Flagged this rather than skip the unsafe branch untested:
+covered it with one synthetic identity/activity pair, documented plainly
+as synthetic (same rationale `test_effective_permissions.py` already
+uses for AWS's inline Deny-overrides-Allow case).
+
+### What's real now
+
+- `ciem_engine/models.py` -- `Identity` gained `principal_type: str |
+  None` (GCP only: `"user"` \| `"service_account"`, from
+  `gcp_iam_bindings.csv`'s own column; `None` for AWS identities).
+  Needed because GCP's real activity schema varies by principal type in
+  a way AWS's never does -- simulation can't decide verifiability without
+  knowing which kind of principal it's looking at.
+- `ciem_engine/ingestion/gcp_grants.py` -- `build_gcp_identities()`
+  populates the new field from `gcp_iam_bindings.csv`.
+- `ciem_engine/ingestion/fixtures_source.py` -- `GcpIngestedDataset`
+  gained `admin_tell_methods: frozenset[str]`, threaded from
+  `identity_fixtures.generation.gcp_roles.GCP_ADMIN_TELL_METHODS` through
+  the one identity-fixtures import boundary, same pattern as
+  `role_catalog`/`hierarchy_parents` from the prior session.
+- `ciem_engine/simulation/gcp_simulate.py` -- `simulate_gcp_tightened_binding()`,
+  reusing `SimulationResult` from `simulate.py` unchanged (imported, not
+  redefined). Three branches: `permission == "*"` checks admin-tell
+  `method_name` membership (mirrors AWS exactly); a narrow permission on
+  a human returns `verifiable=False`; a narrow permission on a service
+  account checks exact `method_name` equality against real observed
+  usage -- genuinely verifiable.
+
+### Tests
+
+`tests/test_gcp_simulation.py`, all against real identity-fixtures GCP
+data except one documented synthetic case: all 15 `gcp_shadowed_binding`
+identities simulate their `roles/editor` grant safe to remove; a
+synthetic wildcard-grant-with-activity case simulates unsafe (the branch
+real data can't exercise); a human's narrow grant
+(`EMP0011`'s `storage.objects.get`) reports `verifiable=False`; a service
+account's actually-exercised permission (`sa-cicd-deploy`'s
+`storage.objects.get`) simulates unsafe; the same SA's granted-but-unused
+permission (`storage.objects.delete`) simulates safe; all 5
+`unused_service_account_key` SAs simulate safe; a permission outside the
+effective set and a mismatched identity both raise `ValueError`. Full
+suite: `python -m pytest tests/ -q` -> `35 passed`.
+
+### Explicitly not touched
+
+GCP-side confidence-scoring, correlation, observability, CLI/dashboard,
+AWS-side changes. Also backfilled `BUILD_LOG.md`/`docs/ARCHITECTURE.md`
+entries for session 6 (GCP effective-permissions + shadowed-binding
+detection), which landed without them -- see below.
+
+## GCP Hierarchy-Aware Effective-Permissions and Shadowed-Binding Detection (2026-09-16, session 6)
+
+*(Backfilled from session 7 -- this entry documents what session 6's
+commit actually built; it shipped without a BUILD_LOG/ARCHITECTURE
+update at the time, caught at the start of session 7's grounding step.)*
+
+Mirrors the AWS-side effective-permissions/shadowed-grant session's
+scope, now against `identity-fixtures`' real GCP data (219 bindings, 15
+planted `gcp_shadowed_binding` cases, a 5-person legit-broad-access
+cohort). Same "extend, don't replace" and "stop and report before
+guessing at a schema" rules as every prior session.
+
+### Found before writing any code: the loader API doesn't expose everything ciem-engine needs
+
+`identity_fixtures/loaders.py` ships four new functions
+(`load_gcp_iam_bindings`, `load_gcp_service_accounts`, `load_gcp_activity`,
+`load_gcp_ground_truth`), all re-exported publicly. But `gcp_iam_bindings.csv`
+records only a binding's own `hierarchy_level`/`hierarchy_id`, never its
+parent -- the org->folder->project topology needed to resolve inheritance
+exists only in `identity_fixtures.generation.gcp_hierarchy`, an internal
+module not in `identity_fixtures/__init__.py`'s `__all__`. Same story for
+the real role-permission catalog (`generation.gcp_roles`). Verified by
+inspection that this is real, generator-authored structural data (5
+projects, 3 folders, 1 org, consistent with what's actually in the
+shipped CSV), not fabricated content -- flagged the coupling plainly
+rather than hand-copying it or pretending it doesn't exist.
+
+### What's real now
+
+- `ciem_engine/hierarchy.py` (new) -- cloud-agnostic parent-pointer
+  ancestor walk (`is_ancestor_or_self`), the shared primitive both new
+  modules below build on. AWS has no equivalent concept, so this lives on
+  its own rather than inside `models.py`.
+- `ciem_engine/models.py` -- `Grant` gained `hierarchy_id` to pair with
+  the pre-existing `hierarchy_level`.
+- `ciem_engine/ingestion/fixtures_source.py` -- `ingest_gcp_from_fixtures()`
+  / `GcpIngestedDataset`, the sole boundary importing `identity_fixtures`
+  (including its two internal GCP modules).
+- `ciem_engine/ingestion/gcp_grants.py` (new) -- `build_gcp_identities()`,
+  mirroring `aws_grants.py`'s role but expanding each role name into its
+  real permission tuple (GCP's catalog makes this possible where AWS's
+  opaque names couldn't).
+- `ciem_engine/effective_permissions/gcp_compute.py` (new) --
+  `compute_gcp_effective_permissions()`: expands each grant from its own
+  hierarchy node down to every project it reaches, the real new
+  capability this session added (AWS's flat union has no equivalent).
+- `ciem_engine/findings/gcp_shadowed.py` (new) -- `detect_shadowed_bindings()`,
+  mirroring `shadowed.py`'s admin/narrow split, gated on real ancestor
+  containment rather than "any admin grant on the identity."
+
+### Tests
+
+`tests/test_gcp_effective_permissions.py`: a folder-level grant expands
+to every project beneath it; an org-level grant expands to every known
+project; all 15 planted `gcp_shadowed_binding` cases are detected and
+only those (checked across every real GCP identity, human and service
+account); the 5-person legit-broad-access cohort produces zero false
+positives; a synthetic cross-branch case confirms a broad grant on an
+unrelated folder does not shadow (no real planted case exercises this,
+since the fixture's broad grants always sit on the correct ancestor).
+Full suite: `python -m pytest tests/ -q` -> `27 passed`.
+
+### Explicitly not touched
+
+GCP-side safe-simulation (this session, above), scoring, correlation,
+observability, CLI/dashboard, AWS-side changes.
+
 ## Canvas Model Half Investigated, Deliberately Not Trained (2026-09-15, session 5)
 
 The follow-up session for the SageMaker Canvas model half of confidence-

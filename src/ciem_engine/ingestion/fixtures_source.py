@@ -46,7 +46,7 @@ from identity_fixtures import (
     load_gcp_activity,
 )
 from identity_fixtures.generation.gcp_hierarchy import ORG_ID, FOLDERS_BY_ID, PROJECTS_BY_ID
-from identity_fixtures.generation.gcp_roles import GCP_ROLE_CATALOG
+from identity_fixtures.generation.gcp_roles import GCP_ROLE_CATALOG, GCP_ADMIN_TELL_METHODS
 
 from ciem_engine.hierarchy import HierarchyParentMap
 
@@ -106,6 +106,13 @@ class GcpIngestedDataset:
     all_project_ids: frozenset[str]
     """Every known project hierarchy_id -- needed to expand a folder/org-
     level grant down to the concrete projects it covers."""
+    admin_tell_methods: frozenset[str]
+    """Real Cloud Audit Log method_name strings identity_fixtures.
+    generation.gcp_roles.GCP_ADMIN_TELL_METHODS documents as genuinely
+    administrative IAM actions -- the GCP analog of the AWS side's
+    ADMIN_TELL_EVENT_NAMES, used by simulation/gcp_simulate.py to decide
+    whether a wildcard-admin binding's removal would have blocked real
+    observed activity."""
 
     def summary(self) -> dict:
         """Mirrors IngestedDataset.summary() -- a quick, real,
@@ -141,4 +148,5 @@ def ingest_gcp_from_fixtures() -> GcpIngestedDataset:
         role_catalog=GCP_ROLE_CATALOG,
         hierarchy_parents=hierarchy_parents,
         all_project_ids=frozenset(PROJECTS_BY_ID.keys()),
+        admin_tell_methods=GCP_ADMIN_TELL_METHODS,
     )
