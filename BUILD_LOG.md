@@ -1,5 +1,118 @@
 # Build Log -- ciem-engine
 
+## MIG Correlation -- Real Join Logic, Blocked on a Real Identity-Population Gap (2026-09-17, session 10)
+
+Non-negotiable #4, never touched before this session. Task explicitly
+asked to check a specific risk before building anything: MIG's real
+fixture identities and identity-fixtures' population might not overlap
+at all, which would make correlation buildable but not honestly
+demonstrable against real data. Investigated first, reported, got a
+go-ahead on a scoped plan, then built exactly that plan.
+
+### Found before writing any code: MIG's real pattern, inspected directly
+
+`scripts/s3_ingest.py::export_to_shared_lake()` (not just `ADR-008`'s
+prose) writes one JSON object per finding to
+`s3://org-siem-logs/source=mcig_governance/year=Y/month=M/day=D/
+run_<ts>.jsonl`; `terraform/shared_lake_export.tf` registers it as Glue
+table `okta_siem_db.mcig_governance_findings`
+(`run_timestamp, finding_id, finding_type, identity, okta_username,
+detail, remediated`). `iam-auditor-ai` (P4) got its own sibling table
+(`iam_auditor_findings`) rather than being forced into MIG's row shape,
+since P4's real export is array-per-scan-run -- a documented, permanent
+precedent for "different real shape, different table" that this
+session's design follows too.
+
+### Found before writing any code: zero identity overlap, confirmed empirically
+
+MIG's real `config/identity_map.json` canonical IDs are `admin-user`,
+`guest-eve`, `guest-frank`, `orphan-drift-user`, `orphan-svc` (**not**
+the names in the original task framing -- `<owner-name>`/`eve-true`/
+`frank-true` don't appear anywhere in the real repo; flagged and
+corrected during grounding rather than silently used), plus the live
+ungoverned GCP SA `DENYLIST_ENTRY_29@DENYLIST_ENTRY_28.iam.gserviceaccount.com`.
+Checked every plausible join field against identity-fixtures' population
+(roster `employee_id`/`aws_iam_user`/`okta_username`/`full_name`, GCP
+`principal_ref`, GCP `sa_id`): zero overlap on all of them. This is the
+same situation MIG's own Grafana panel already documents honestly for
+its P4 join (`k8s/grafana/dashboard.json`) -- "the join capability is
+real and tested... but... returns zero rows in production" -- one level
+removed. A second, independent gap found in the same pass: nothing in
+`ciem_engine/src/` ever actually constructed a generic `Finding` from a
+real detected result; only the richer `ShadowedGrantFinding` existed.
+
+Reported both findings plus a proposed scope before writing any
+correlation logic, per this session's explicit instruction. Approved
+scope: build the real join mechanism and the missing adapter, prove both
+against one real ciem-engine finding paired with an explicitly-labeled
+synthetic MIG-findings fixture, and document the real end-to-end gap as
+blocked on a future identity-population reconciliation decision -- not
+improvised here.
+
+### What's real now
+
+- `ciem_engine/findings/types.py` -- `shadowed_grant_to_finding()`, the
+  first real adapter from `ShadowedGrantFinding` (AWS or GCP -- same
+  dataclass, one adapter covers both) onto the generic `Finding` shape.
+  `permission` is the comma-joined `shadowed_actions` (what's actually
+  redundant); `confidence` stays `None`, matching
+  `FindingType.SHADOWED_GRANT`'s documented "not scored on this scale"
+  rule -- never fabricated here.
+- `ciem_engine/correlation/mig_correlation.py` -- real now, not a stub:
+  - `correlate_with_mig_findings(ciem_findings, mig_findings)` -- the
+    signature gained an explicit `mig_findings` parameter (rows shaped
+    like `mcig_governance_findings`). The original stub's signature
+    implicitly assumed a server-side Athena join; doing it in-process
+    instead (no live shared Glue table for ciem-engine exists yet) means
+    MIG's findings have to be passed in as data, not assumed queryable.
+    Emits one `CorrelatedFinding` per identity match, per MIG row -- an
+    identity can carry more than one MIG finding_type on record.
+  - `to_shared_lake_record(finding, run_timestamp)` -- pure shaping into
+    the row dict a future `okta_siem_db.ciem_engine_findings` Glue table
+    would read (mirrors `mcig_governance_findings`' shape minus
+    `okta_username`). No boto3 call -- provisioning the real table/write
+    path is real infra work, out of scope this session; a write path
+    aimed at a table that doesn't exist would be exactly the kind of
+    "looks live but isn't" gap this portfolio's verification standard
+    exists to catch.
+  - **A real bug caught while implementing, not just found by inspection**:
+    `CorrelatedFinding.combined_confidence` was declared `float` in the
+    original stub. Correlating a `SHADOWED_GRANT` finding (never
+    confidence-scored by design) would have forced a fabricated number
+    onto it. Changed to `float | None` -- `None` exactly when the
+    underlying ciem finding's confidence is `None`. A real,
+    confidence-bearing finding gets a documented, deliberately simple
+    boost (`COMBINED_CONFIDENCE_BOOST = 0.25`, capped at 1.0) --
+    explicitly flagged as not empirically tuned, since there's no real
+    correlated data yet to tune it against.
+
+### Tests
+
+`tests/test_mig_correlation.py` -- module docstring states plainly which
+inputs are real and which are synthetic. Real: a real AWS shadowed-grant
+finding (`EMP0146`) and a real GCP shadowed-binding finding (`EMP0011`),
+both built through the same real detection pipeline every other test
+file uses, adapted via `shadowed_grant_to_finding()`. Synthetic,
+explicitly labeled as such: `SYNTHETIC_MIG_FINDINGS`, two hand-written
+rows shaped like `mcig_governance_findings` but reusing `EMP0146`/
+`EMP0011` as MIG identity keys purely to exercise the join -- never
+presented as real MIG output. Tests: the adapter preserves `None`
+confidence and both grant names; a real AWS finding correlates against
+its synthetic MIG row; the same works for a real GCP finding; an
+identity absent from the MIG fixture produces no correlation; a real
+scored finding (`EMP0430`'s heuristic score) gets a combined confidence
+genuinely higher than its standalone value, capped at 1.0;
+`to_shared_lake_record()` shapes a record correctly with no
+`okta_username` key. Full suite: `python -m pytest tests/ -q` ->
+`50 passed`.
+
+### Explicitly not touched
+
+Live Athena/Glue provisioning for ciem-engine's own shared-lake table,
+real end-to-end correlation against actual MIG output (blocked on the
+identity-population gap above), observability, CLI/dashboard, AWS-side
+logic changes, GCP-side logic changes.
+
 ## GCP Canvas Model Investigated, Deliberately Not Trained -- an Even Clearer "No" Than AWS's (2026-09-16, session 9)
 
 Follow-up to session 8's heuristic work: investigate whether a GCP Canvas

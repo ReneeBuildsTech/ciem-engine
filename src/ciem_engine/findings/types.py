@@ -10,6 +10,8 @@ this module exists now so that boundary is real, not implied.
 from dataclasses import dataclass
 from enum import Enum
 
+from ciem_engine.models import ShadowedGrantFinding
+
 
 class FindingType(str, Enum):
     UNUSED_PERMISSION_CANDIDATE = "unused_permission_candidate"
@@ -54,3 +56,34 @@ class Finding:
     """Only True after simulation/simulate.py has run this recommendation
     against the identity's full effective permission set and found no
     regression. Never set directly by a scoring step."""
+
+
+def shadowed_grant_to_finding(shadowed: ShadowedGrantFinding) -> Finding:
+    """Adapter onto the generic Finding shape -- see this module's "Two
+    representations exist side by side on purpose" note in
+    docs/ARCHITECTURE.md. Needed because nothing upstream of this module
+    ever actually constructs a Finding from a real detected result (only
+    findings/shadowed.py's and findings/gcp_shadowed.py's detectors
+    produce the richer ShadowedGrantFinding directly); correlation
+    (correlation/mig_correlation.py) is the first real consumer that
+    needs the generic shape, since that's what it was designed against.
+    Cloud-agnostic: ShadowedGrantFinding is the same dataclass for AWS
+    and GCP results, so one adapter covers both.
+
+    `permission` is the comma-joined `shadowed_actions` (what's actually
+    redundant), not `broad_grant_source` -- a deliberate choice, since
+    Finding.permission's own contract is "the specific action/permission
+    this finding is about." `confidence` stays None, matching
+    FindingType.SHADOWED_GRANT's documented "not scored on this scale"
+    rule -- this adapter must never invent a confidence number for a
+    finding type that by design doesn't have one."""
+    return Finding(
+        identity_id=shadowed.identity_id,
+        finding_type=FindingType.SHADOWED_GRANT,
+        permission=", ".join(shadowed.shadowed_actions),
+        confidence=None,
+        rationale=(
+            f"{shadowed.note} (narrow grant: {shadowed.narrow_grant_source}, "
+            f"broad grant: {shadowed.broad_grant_source})"
+        ),
+    )

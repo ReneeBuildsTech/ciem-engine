@@ -1,3 +1,3 @@
-from .mig_correlation import correlate_with_mig_findings, CorrelatedFinding
+from .mig_correlation import correlate_with_mig_findings, CorrelatedFinding, to_shared_lake_record
 
-__all__ = ["correlate_with_mig_findings", "CorrelatedFinding"]
+__all__ = ["correlate_with_mig_findings", "CorrelatedFinding", "to_shared_lake_record"]

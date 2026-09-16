@@ -336,13 +336,69 @@ actually matter.
 ### 4. Compounds with MIG's findings
 
 `ciem_engine/correlation/mig_correlation.py`. Reuses MIG's ITDR Sub-wave
-3 pattern: findings land in the same shared Athena/Glue data lake
-structure MIG's own `s3_ingest.py` writes to
-(`org-siem-logs-<account>/source=ciem_engine/...`), so an identity flagged
-by both tools (e.g. MIG's `IDENTITY_MAP_DRIFT` + ciem-engine's
-`shadowed_grant`) becomes one `CorrelatedFinding` with higher combined
-confidence, per MIG's ADR-008 premise. Not implemented yet -- there's
-nothing to correlate until effective_permissions and scoring exist.
+3 pattern: an identity flagged by both tools (e.g. MIG's
+`IDENTITY_MAP_DRIFT` + ciem-engine's `shadowed_grant`) becomes one
+`CorrelatedFinding` with higher combined confidence, per MIG's ADR-008
+premise.
+
+**Real now: the join mechanism, proven against real ciem-engine findings
+-- but not demonstrable end-to-end against real MIG findings, for a real,
+investigated reason.** Inspected MIG's actual code before building
+anything (not just its ADR prose): `scripts/s3_ingest.py::
+export_to_shared_lake()` writes one JSON object per finding to
+`s3://org-siem-logs/source=mcig_governance/...`, registered as Glue table
+`okta_siem_db.mcig_governance_findings`
+(`run_timestamp, finding_id, finding_type, identity, okta_username,
+detail, remediated`); when `iam-auditor-ai` (P4) needed the same shared
+catalog it got its own sibling table rather than being forced into MIG's
+row shape, since P4's real export is array-per-scan-run, not
+row-per-finding. `to_shared_lake_record()` follows that same precedent --
+shapes a ciem-engine `Finding` into its own row-per-finding record
+(mirroring MIG's simpler shape, minus `okta_username`) for a future
+`okta_siem_db.ciem_engine_findings` sibling table. That table doesn't
+exist yet; provisioning it (Terraform + a live S3 write path) is real
+infra work, deliberately out of scope this session -- `to_shared_lake_record()`
+stops at producing the exact row dict, no boto3 call.
+
+**The real blocker, checked rather than assumed**: MIG's actual fixture
+identities (`config/identity_map.json`: `admin-user`, `guest-eve`,
+`guest-frank`, `orphan-drift-user`, `orphan-svc`, plus the live ungoverned
+GCP SA `DENYLIST_ENTRY_29@DENYLIST_ENTRY_28.iam.gserviceaccount.com`) share zero
+keys with identity-fixtures' population (500 EMP-numbered employees, 12
+GCP service accounts) -- checked every plausible join field
+(`employee_id`, `aws_iam_user`, `okta_username`, `full_name`, GCP
+`principal_ref`, GCP `sa_id`) and found no overlap on any of them. This is
+the exact situation MIG's own Grafana panel already documents for its P4
+join (`k8s/grafana/dashboard.json`): "the join capability is real and
+tested... but... returns zero rows in production" because the two
+systems' flagged identities don't correspond to the same real population.
+`correlate_with_mig_findings()` is real, working join logic -- proven
+against a real ciem-engine `ShadowedGrantFinding` (both AWS and GCP,
+via the new `shadowed_grant_to_finding()` adapter in `findings/types.py`)
+correlated against an explicitly-labeled SYNTHETIC MIG-findings fixture
+in `tests/test_mig_correlation.py` (never presented as real MIG output).
+Proving it against MIG's ACTUAL exported findings is blocked on a real,
+separate scoping decision -- MIG adopting identity-fixtures' roster,
+ciem-engine adopting MIG's fixture identities, or an explicit
+alias-mapping layer between the two -- not made or improvised this
+session.
+
+**A second gap found and fixed along the way**: nothing upstream ever
+actually constructed a generic `Finding` from a real detected result
+(only `ShadowedGrantFinding`/GCP's version existed); `shadowed_grant_to_finding()`
+is the first real producer of that shape. Also caught while implementing:
+the original stub declared `CorrelatedFinding.combined_confidence` as a
+plain `float` -- since `SHADOWED_GRANT` findings are never confidence-scored
+by design, correlating one would have forced a fabricated number onto a
+finding type that deliberately doesn't have one. Changed to `float | None`,
+`None` exactly when the underlying ciem finding's confidence is `None`.
+The boost applied to a real, confidence-bearing finding
+(`COMBINED_CONFIDENCE_BOOST = 0.25`) is a documented, deliberately simple
+placeholder, not empirically tuned -- there is no real correlated data to
+calibrate it against yet.
+
+`tests/test_mig_correlation.py` is the proof:
+`python -m pytest tests/test_mig_correlation.py -q` -> `6 passed`.
 
 ### 5. Observability parity from the start
 
