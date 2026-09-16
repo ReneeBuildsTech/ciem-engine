@@ -300,6 +300,32 @@ across an active/dormant peer pair within the same bound role.
   `scoring/model.py`'s docstring and `BUILD_LOG.md` for the full
   investigation.
 
+  **GCP investigated separately (session 9) -- checked rather than
+  assumed to share AWS's answer, and it's an even clearer "no".** GCP's
+  two `score_gcp_heuristic()`-verifiable populations were each quantified
+  before concluding anything:
+  - The wildcard-admin population is 15 (not 24) and has **zero feature
+    variance** -- all 15 real `roles/editor` holders show
+    `admin_tell_event_count == 0`; the 5-person legit-broad-access
+    cohort holds a different, non-wildcard role and never enters this
+    path at all, contributing zero trainable rows.
+  - The service-account narrow-permission population looks larger
+    nominally (59 (SA, granted-permission) candidate pairs across 12
+    SAs) but is **perfectly bimodal and 100% redundant** with the
+    heuristic's own feature: exactly 7 pairs show real, steady usage
+    (~86-102 events each, 0-2 days since last use) and 52 show zero, with
+    no ambiguous cases at all (unlike AWS's 2/24 short-window
+    exceptions) and no independent ground-truth label finer than "does
+    this exact permission have any activity" to train against. A model
+    here would be fit to reproduce its own input feature.
+
+  Live AWS infra re-checked as part of this investigation: unchanged
+  since the original check (Domain `InService`, zero active Canvas apps,
+  S3 bucket empty, auto-shutdown Lambda `Active`/alarm `OK`, zero
+  models/endpoints/training jobs/AutoML jobs/model package groups) -- no
+  drift, no cost incurred. Same conclusion as AWS, reached independently
+  with GCP's own numbers, not by assuming the answer would carry over.
+
 **Why disagreement isn't auto-resolved**: averaging or preferring one
 score over the other throws away the information that the two methods
 saw the situation differently. That disagreement is itself a signal worth

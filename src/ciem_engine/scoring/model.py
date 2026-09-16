@@ -38,6 +38,49 @@ different, larger-population target variable is identified. This module
 is also the intended integration point for the AIF-C01 tie-ins noted in
 docs/ARCHITECTURE.md (Model Cards, Model Dashboard) once a model exists
 for real.
+
+## GCP investigated separately, not assumed to share AWS's answer -- and it's an even clearer "no"
+
+Checked empirically (not assumed) whether `score_gcp_heuristic()`'s two
+verifiable populations (wildcard-admin grants; service-account narrow
+permissions) change this conclusion. They don't, for two distinct
+reasons, each worse than AWS's:
+
+- **The wildcard-admin population is 15, not 24, and has zero feature
+  variance.** All 15 real `roles/editor` holders (the
+  `gcp_shadowed_binding` cohort) show zero `gcp_activity` -- the
+  5-person legit-broad-access cohort holds a *different*, non-wildcard
+  role (`roles/iam.securityAdmin`) and never enters this path at all
+  (confirmed: none of the 5 hold `roles/editor`/`roles/owner`, and their
+  own narrow human permissions are unverifiable too, so they contribute
+  zero rows to any trainable population). A population where every
+  member has the identical feature value (`admin_tell_event_count == 0`
+  for all 15) can't train anything -- there's no variance to fit, let
+  alone a genuine safe/unsafe split like AWS's 24 had.
+- **The service-account narrow-permission population looks larger (59
+  (SA, granted-permission) candidate pairs across 12 SAs) but collapses
+  to a perfectly bimodal, zero-ambiguity split, 100% redundant with the
+  heuristic's own literal feature.** Of the 59 pairs, exactly 7 show real
+  usage (one specific permission per active SA, ~86-102 events each,
+  spread evenly across the full 179-day window with 0-2 days since last
+  use) and 52 show zero. The 5 `unused_service_account_key` SAs show
+  *zero* activity of any kind, not partial/ambiguous usage. Unlike AWS's
+  22/24 (which left 2 genuine short-observation-window exceptions for a
+  model to potentially reason about), GCP's SA split has no exceptions at
+  all -- `used == True` iff `permission_used_event_count > 0`, exactly
+  and only the feature the heuristic already checks, with no independent
+  ground-truth label at finer granularity than that same feature to
+  train against (identity-fixtures' `gcp_ground_truth.csv` labels whole
+  service accounts, not individual permissions). A model here would be
+  fit to reproduce its own input feature -- not a second opinion, not
+  even overfitting noise, just a tautology.
+
+Live AWS infra re-checked, unchanged since the original investigation:
+Domain `<sagemaker-domain-id>` still `InService`, zero active Canvas apps, S3
+artifacts bucket still empty, auto-shutdown Lambda still `Active` with
+its alarm still `OK`, and `list-models`/`list-endpoints`/
+`list-training-jobs`/`list-auto-ml-jobs`/`list-model-package-groups` all
+still empty -- no drift, no cost incurred by this investigation either.
 """
 
 from dataclasses import dataclass
@@ -68,9 +111,14 @@ class ScoringOutcome:
 
 def score_with_model(heuristic_score: HeuristicScore, features_df) -> ScoringOutcome:
     raise NotImplementedError(
-        "No Canvas model exists to call. Investigated and deliberately not "
-        "trained this session: the real supervised population (wildcard "
-        "admin-level candidates) is only 24 identities, with a near-"
-        "deterministic feature/label relationship -- see this module's "
-        "docstring and BUILD_LOG.md for the full findings."
+        "No Canvas model exists to call. Investigated for both AWS and GCP, "
+        "deliberately not trained either time: AWS's real supervised "
+        "population (wildcard admin-level candidates) is only 24 identities "
+        "with a near-deterministic feature/label relationship; GCP's is "
+        "worse, not better -- a 15-member wildcard population with zero "
+        "feature variance, and a service-account narrow-permission "
+        "population that's perfectly bimodal and 100% redundant with the "
+        "heuristic's own feature, with no independent label at finer "
+        "granularity to train against. See this module's docstring and "
+        "BUILD_LOG.md for the full findings."
     )

@@ -1,5 +1,88 @@
 # Build Log -- ciem-engine
 
+## GCP Canvas Model Investigated, Deliberately Not Trained -- an Even Clearer "No" Than AWS's (2026-09-16, session 9)
+
+Follow-up to session 8's heuristic work: investigate whether a GCP Canvas
+model would add value beyond `score_gcp_heuristic()`, without assuming
+either AWS's "not worth it" answer or its opposite carries over. GCP's
+situation is structurally different from AWS's (a similarly small
+wildcard-grant population, but a much larger and *genuinely* real
+service-account per-permission population) -- different enough that the
+answer had to be checked fresh, not inherited.
+
+### Found before concluding anything: both real populations, quantified
+
+**Wildcard-admin population: 15, not 24, and with zero feature variance.**
+All 15 real `roles/editor` holders (`gcp_shadowed_binding` cohort) show
+`admin_tell_event_count == 0` -- confirmed by direct set intersection
+against `gcp_activity.parquet`, same check session 7 ran for simulation.
+Checked whether the 5-person legit-broad-access cohort widens this
+population the way AWS's legit-admin cohort did (same wildcard grant,
+different activity level): it doesn't -- none of the 5 hold
+`roles/editor`/`roles/owner` at all (they hold `roles/iam.securityAdmin`,
+real enumerated permissions, never `"*"`), and as humans their own narrow
+permissions are unverifiable too, so they contribute zero rows to any
+trainable population. A 15-member population where every member has the
+identical feature value can't train a classifier -- there's no variance
+to fit, let alone a safe/unsafe split.
+
+**Service-account narrow-permission population: nominally 59 candidate
+pairs, but collapses to a perfectly bimodal, zero-ambiguity split, 100%
+redundant with the heuristic's own feature.** Enumerated every (SA,
+granted-permission) pair across all 12 SAs' bound roles (`roles/storage.
+objectAdmin` x3 SAs x10 perms, `roles/bigquery.dataViewer` x4x4,
+`roles/storage.objectViewer` x3x3, `roles/logging.viewer` x2x2 = 59
+total). Of those, exactly 7 pairs show real observed usage -- one
+specific permission per active SA, 86-102 events each, spread evenly
+across the full 179-day window with 0-2 days since last use -- and 52
+show zero. Checked recency/volume for genuine gradation (the kind of
+nuance a model could plausibly learn beyond a simple threshold): none
+exists -- the 7 active SAs are uniformly steady throughout the whole
+window, the 5 planted `unused_service_account_key` SAs show literally
+zero events, no partial/declining/ambiguous cases anywhere. Unlike AWS's
+22/24 (which left 2 genuine short-observation-window exceptions --
+something a model could at least be asked to reason about), GCP's split
+has zero exceptions: `used == True` iff
+`permission_used_event_count > 0`, exactly and only the feature
+`score_gcp_heuristic()` already checks. There is also no independent
+ground-truth label at finer granularity to train against --
+`gcp_ground_truth.csv` labels whole service accounts
+(`clean`/`unused_service_account_key`), not individual permissions, so a
+per-permission model would have to invent its own proxy label, which is
+just the feature itself. Nominally-larger population, but zero
+additional information content over what the heuristic already computes
+-- worse than AWS's redundancy, not better, despite GCP's real
+(non-fictional) permission strings being the reason this population was
+even checkable at all.
+
+### Live AWS infra re-checked, unchanged
+
+`describe-domain` -> `InService` (`<sagemaker-domain-id>`); `list-apps` -> empty
+(no active Canvas app, no compute billing); execution role and
+`ciem-canvas-artifacts-DENYLIST_ENTRY_10` S3 bucket both present, bucket still
+empty; auto-shutdown Lambda `Active`, its alarm still `OK`; `list-models`/
+`list-endpoints`/`list-training-jobs`/`list-auto-ml-jobs`/
+`list-model-package-groups` all still empty. No drift since the original
+AWS Canvas-check session, no cost incurred by this investigation either.
+
+### What changed
+
+`scoring/model.py`'s docstring and `NotImplementedError` message extended
+(not replaced) to cover the GCP investigation alongside the existing AWS
+one -- both conclusions live in one place since `score_with_model()` is
+the single, cloud-agnostic stub either population would go through
+(`HeuristicScore` is shared, not cloud-specific). `docs/ARCHITECTURE.md`'s
+confidence-scoring section updated with the same finding. No changes to
+`ScoringOutcome`, `ModelScore`, `score_gcp_heuristic()`, or any test file
+-- this was a pure investigation, no training code written, per this
+session's explicit scope. Full suite unchanged:
+`python -m pytest tests/ -q` -> `44 passed`.
+
+### Explicitly not touched
+
+No model training, no new AWS or GCP resources, correlation with MIG,
+observability, CLI/dashboard, AWS-side changes.
+
 ## GCP Confidence-Scoring -- Same Verifiability Split as Simulation, Role-Baseline Needed a Different Peer Key (2026-09-16, session 8)
 
 Next in the GCP build order after safe-simulation: rules-based
