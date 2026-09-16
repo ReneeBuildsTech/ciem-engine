@@ -65,6 +65,13 @@ class Grant:
     resolution so a finding can say exactly where a permission came from."""
     hierarchy_level: str | None = None
     """GCP only: org / folder / project / resource. None for AWS grants."""
+    hierarchy_id: str | None = None
+    """GCP only: which org/folder/project node this grant is bound at
+    (e.g. "folders/445566110022", "eng-prod-5f2a1"). Paired with
+    hierarchy_level; None for AWS grants. Resolving whether this grant
+    covers a given resource requires walking a hierarchy parent-pointer
+    map (see ciem_engine.hierarchy) from that resource up to this id --
+    this field alone doesn't encode reach, only position."""
 
     def is_admin_level(self) -> bool:
         """True for known admin policy/role names, or any statement that
