@@ -212,6 +212,62 @@ verification, not just per-role; all 5 `unused_service_account_key` SAs
   match a specific permission to a specific real action, so it's
   reported (in `signals`, not folded into `confidence`) for both
   candidate types whenever at least 2 peers share the role_title.
+**GCP side -- investigated rather than assumed to share AWS's narrow-grant
+boundary, and it doesn't (same split found in safe-simulation).**
+`ciem_engine/scoring/gcp_heuristic.py`'s `score_gcp_heuristic()`, reusing
+`HeuristicScore` unchanged (imported, not redefined).
+
+- **Humans stay unverifiable for narrow permissions**, same
+  `verifiable=False`/`confidence=None` as AWS, same root cause already
+  found in safe-simulation: `gcp_activity` carries zero data-plane events
+  for humans (Admin-Activity scope only).
+- **Service accounts are genuinely verifiable at the real per-permission
+  level.** `method_name` in their activity rows literally is the real
+  GCP permission exercised, so `last_used`/`usage_frequency` compute for
+  a *specific* candidate permission, not just a wildcard --
+  `sa-cicd-deploy`'s granted-but-never-used `storage.objects.delete`
+  scores `confidence=1.0` while its genuinely-exercised
+  `storage.objects.get` scores `<=0.5`. This is the capability AWS's
+  fictional policy names structurally couldn't support, now real on both
+  the simulation and scoring sides.
+- **Role-baseline deviation needed a different peer key per principal
+  type, checked rather than assumed.** Humans still use `roster.csv`'s
+  `role_title` (same field AWS uses), but checked the real numbers first:
+  of 187 GCP-eligible humans, only 3 show any `gcp_activity` at all, so
+  this signal is nearly degenerate for humans -- it separates "one of the
+  3 active outliers" from an otherwise flat baseline, not the spread-out
+  distribution AWS's busier dataset supports. Service accounts have no
+  `role_title` field at all (`gcp_service_accounts.csv` carries no job-
+  title-equivalent column), so their peer key is their own bound GCP IAM
+  role instead (`gcp_iam_bindings.csv`'s `role` column) -- the closest
+  real analog to a job title for a non-human principal. Checked real
+  group sizes (`roles/bigquery.dataViewer`: 4, `roles/storage.
+  objectAdmin`: 3, `roles/storage.objectViewer`: 3, `roles/logging.
+  viewer`: 2, all >=2) and confirmed this version is genuinely
+  informative, unlike the human one: each role group mixes actively-used
+  SAs (~85-100 real events) with dormant planted-unused-key ones (0
+  events), so the percentile actually spreads out.
+- **Wildcard-admin path** uses the same `GCP_ADMIN_TELL_METHODS` signal
+  as `simulate_gcp_tightened_binding()`, with the same dataset-level
+  caveat already documented there: all 15 real wildcard-grant holders
+  show zero `gcp_activity`, so every real case scores `confidence=1.0` --
+  no real "genuinely used" wildcard case exists to score low. Covered by
+  one synthetic case in the test file, same rationale as the safe-
+  simulation session's equivalent gap.
+
+**Acceptance target -- met, verified against the real dataset**: all 15
+`gcp_shadowed_binding` identities score `confidence=1.0` on their
+`roles/editor` grant; a human's narrow permission reports
+`verifiable=False`; a service account's actually-exercised permission
+scores `<=0.5` while a granted-but-unused permission on the same SA
+scores `1.0`; all 5 `unused_service_account_key` SAs score `1.0`; the
+human role-baseline signal is present/absent matching the AWS session's
+same peer-count pattern (`EMP0146`/QA Engineer has peers, `EMP0495`/sole
+CISO doesn't); the service-account role-baseline signal spreads out
+across an active/dormant peer pair within the same bound role.
+`tests/test_gcp_scoring.py` is the proof:
+`python -m pytest tests/test_gcp_scoring.py -q` -> `9 passed`.
+
 - **Model** (SageMaker Canvas, trained on identity-fixtures' activity
   data): `score_with_model()` returns a `ScoringOutcome` carrying both
   scores plus a `disagreement` flag.

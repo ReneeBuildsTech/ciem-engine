@@ -1,5 +1,108 @@
 # Build Log -- ciem-engine
 
+## GCP Confidence-Scoring -- Same Verifiability Split as Simulation, Role-Baseline Needed a Different Peer Key (2026-09-16, session 8)
+
+Next in the GCP build order after safe-simulation: rules-based
+confidence-scoring, mirroring `scoring/heuristic.py`'s scope (last-used,
+usage frequency, role-baseline deviation). Task explicitly asked not to
+assume the AWS narrow-grant boundary, or the AWS role-baseline peer-group
+design, carry over unchanged -- check both empirically.
+
+### Found before writing any code: verifiability splits exactly like session 7's simulation finding, for the same reason
+
+Same `gcp_activity.parquet`, same schema, so the same split applies:
+humans stay `verifiable=False` for narrow permissions (no data-plane
+signal at all); service accounts are genuinely verifiable at the real
+per-permission level, since `method_name` literally is the real GCP
+permission exercised. Confirmed again with a fresh check: `sa-cicd-
+deploy` holds `roles/storage.objectAdmin` (10 permissions) but only ever
+exercises `storage.objects.get` -- scoring `storage.objects.delete`
+(granted, never used) is a genuine "definitely safe to remove" result,
+not a guess. No new investigation needed here beyond confirming session
+7's finding still holds for this consumer too.
+
+### Found before writing any code: role-baseline needed a different peer key per principal type
+
+Checked real roster/service-account shape rather than assuming AWS's
+`role_title`-based peer design ports over as-is:
+
+- **Humans**: `roster.csv`'s `role_title` still exists and is the right
+  field to reuse (same people, same column). But checked the real
+  numbers first: of 187 GCP-eligible humans, only 3
+  (`EMP0421`, `EMP0424`, `EMP0495`) show ANY `gcp_activity` at all -- the
+  other 184 are tied at zero. This makes the human role-baseline
+  percentile nearly degenerate here: it can separate "one of the 3
+  active outliers" from a flat baseline, but not produce the kind of
+  spread AWS's much busier `activity.parquet` supports. Computed anyway
+  (same contextual-signal role as AWS, never folded into `confidence`),
+  but flagged as a real, reported limitation rather than presented as
+  equally useful.
+- **Service accounts have no `role_title` at all** --
+  `gcp_service_accounts.csv` carries no job-title-equivalent column
+  (confirmed against identity-fixtures' own `docs/SCHEMA.md`: SAs are
+  "their own table rather than forced into roster.csv's shape"). Using
+  the free-text `purpose` column would be inventing categories
+  identity-fixtures never defined. The real, meaningful GCP-native peer
+  key that already exists is the SA's own bound IAM role
+  (`gcp_iam_bindings.csv`'s `role` column) -- functionally the closest
+  analog to a job title a non-human principal has. Checked real group
+  sizes before committing to this design: `roles/bigquery.dataViewer` (4
+  SAs), `roles/storage.objectAdmin` (3), `roles/storage.objectViewer`
+  (3), `roles/logging.viewer` (2) -- all >=2. Checked further whether
+  this signal is actually informative or just as degenerate as the human
+  one: it isn't degenerate -- each role group mixes actively-used SAs
+  (~85-100 real events) with dormant planted-unused-key ones (0 events),
+  so the percentile genuinely spreads out. This turned out to be a
+  *more* informative signal for SAs than role_title is for humans in this
+  dataset, a real (if minor) finding worth noting, not just a fallback.
+
+Also re-confirmed session 7's wildcard-admin dataset fact applies to
+scoring too: all 15 real `roles/editor` holders show zero `gcp_activity`,
+so the wildcard path always scores `confidence=1.0` for real cases --
+no real "genuinely used" case exists to score low. Same synthetic-case
+treatment as `simulate_gcp_tightened_binding()`'s equivalent gap.
+
+### What's real now
+
+- `ciem_engine/scoring/gcp_heuristic.py` (new) -- `score_gcp_heuristic()`,
+  reusing `HeuristicScore` from `heuristic.py` unchanged (imported, not
+  redefined, same pattern `gcp_simulate.py` used for `SimulationResult`).
+  Three branches: `permission == "*"` checks admin-tell `method_name`
+  membership (mirrors AWS); a narrow permission on a human returns
+  `verifiable=False`; a narrow permission on a service account checks
+  exact `method_name` equality against real observed usage for that
+  specific permission -- genuinely verifiable, computing real
+  recency/frequency, not a guess.
+  `_gcp_role_baseline_activity_percentile()` branches on
+  `identity.principal_type`: `role_title` peer group for humans (via
+  `roster_df`), bound-`role` peer group for service accounts (via
+  `bindings_df`).
+
+### Tests
+
+`tests/test_gcp_scoring.py`, all against real identity-fixtures GCP data
+except one documented synthetic case (mirroring
+`test_gcp_simulation.py`'s precedent): all 15 `gcp_shadowed_binding`
+identities score `confidence=1.0` on their `roles/editor` grant; a
+synthetic wildcard-grant-with-activity case scores `<=0.5` (the branch
+real data can't exercise); a human's narrow permission
+(`EMP0146`'s `storage.objects.get`) reports `verifiable=False`;
+`EMP0146`'s role-baseline signal is present (QA Engineer, 4 peers,
+mirroring the exact AWS test subject and role for continuity);
+`EMP0495`'s (sole CISO) is absent, same no-peer case AWS already uses;
+a service account's actually-exercised permission
+(`sa-cicd-deploy`'s `storage.objects.get`) scores `<=0.5`; the same SA's
+granted-but-unused permission (`storage.objects.delete`) scores `1.0`;
+all 5 `unused_service_account_key` SAs score `1.0`; an active/dormant
+pair sharing `roles/storage.objectAdmin` shows the SA role-baseline
+signal genuinely spreading out. Full suite:
+`python -m pytest tests/ -q` -> `44 passed`.
+
+### Explicitly not touched
+
+GCP Canvas model, correlation with MIG, observability, CLI/dashboard,
+live-real-account proof, AWS-side changes.
+
 ## GCP Safe-Simulation -- Verifiability Splits by Principal Type, Not by Cloud (2026-09-16, session 7)
 
 Next in the GCP build order after effective-permissions/shadowed-binding
