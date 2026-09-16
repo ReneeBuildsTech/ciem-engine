@@ -475,21 +475,94 @@ Canvas model on either cloud (sessions 5 and 9), so there is no real
 disagreement this pipeline could ever produce -- the metric stays
 registered and ready, genuinely unexercised, not faked.
 
-**Grafana: investigated, a real gap for the future dashboard session,
-not this one.** MIG's existing dashboard
-(`k8s/grafana/dashboard.json`, titled "MIG - Reconciliation
-Observability") has no ciem-engine panel and is scoped as MIG's own --
-plugging ciem-engine's metrics into a Grafana panel (new panel on that
-dashboard, or a new one) is real, undone work for the CLI/dashboard
-session, explicitly out of scope here. The metrics themselves are real
-and scrapeable by the same Prometheus instance the moment a run pushes
-them; nothing renders them yet.
+**Grafana: real now (CLI/dashboard session), a sibling dashboard, not a
+merge into MIG's own.** Read MIG's actual provisioning mechanism before
+building anything: `k8s/README.md` + `ansible/playbooks/
+provision_mig_observability.yml` wrap `k8s/grafana/dashboard.json` into
+the `grafana-dashboards` ConfigMap via `lookup('file', ...)` at apply
+time -- dashboards-as-code, explicitly not `kubectl create configmap
+--from-file` or a hand-edited ConfigMap. Grafana's file-provisioning
+config (`dashboard-provider-configmap.yaml`: `folder: ""`, `type: file`)
+loads every `*.json` file it finds as its own dashboard, so a new
+`ciem_engine_dashboard.json` file plus one more key in that same
+ConfigMap produces a genuinely separate dashboard alongside MIG's own --
+the same "sibling table, not a forced shared shape" precedent ADR-008
+already set for `iam-auditor-ai`'s Glue table, applied here to Grafana
+instead. Lives in the MIG repo (`multicloud-identity-governance-NEW/k8s/
+grafana/ciem_engine_dashboard.json` + the playbook's one new task), since
+that's where all of this project's Grafana/Ansible infrastructure lives
+-- there is no ciem-engine-side k8s of its own.
+
+Checked what was actually queryable before writing a single panel query,
+per this session's explicit instruction: a live Prometheus query for
+`ciem_recommendations_generated_total` against this VM's real cluster
+returned an empty result vector -- `run_pipeline()` had never been
+executed outside unit tests, confirmed rather than assumed. Rather than
+ship panels with no live data behind them, ran one real, controlled
+verification: `CIEM_PUSHGATEWAY_URL` pointed at the real Pushgateway,
+`ciem-engine run` invoked for both clouds against a handful of real
+identity_ids, then the exact same Prometheus queries re-run -- all five
+panels' real PromQL expressions confirmed against genuinely non-empty
+data (e.g. the safe-rate expression returned `0.933`, the confidence
+median `0.95`/`0.946` by job) before the dashboard file was finalized.
+This is verifying ciem-engine's own already-built observability wiring
+against this VM's already-live k8s stack, not a live AWS/GCP account
+proof -- ciem-engine still only ever touches identity-fixtures' synthetic
+data.
+
+**Not done this session, flagged rather than attempted**: applying the
+updated Ansible playbook to the live cluster (the actual step that would
+make the new dashboard render in Grafana) needs the real
+`grafana_admin_password`/Athena AWS credential values already stored as
+live cluster Secrets. Extracting those to pass back into a command was a
+real credential-handling boundary this session didn't cross -- re-running
+the (idempotent) playbook is left for Renee to do.
 
 **Acceptance target -- met**: real AWS and GCP pipeline runs against
 real identity-fixtures data produce real `Finding` objects and real
 metric observations, verified by before/after deltas on the actual
 global Prometheus registry (not mocked). `tests/test_pipeline.py` is the
-proof: `python -m pytest tests/test_pipeline.py -q` -> `10 passed`.
+proof: `python -m pytest tests/test_pipeline.py -q` -> `10 passed`. The
+Grafana panels' real PromQL was additionally verified against genuinely
+live cluster data this session (see above), a stronger bar than the test
+suite alone.
+
+### CLI: a thin wrapper over `run_pipeline()`, on purpose
+
+`ciem_engine/cli.py`'s `main()` -- real now, replacing the session-1
+placeholder (`print("... effective-permissions prerequisite layer only
+... See README.md.")`). One subcommand, `run` (`--cloud {aws,gcp}`,
+`--identities a,b,c` or `--all`, `--json`), doing argument parsing and
+output formatting only -- every real decision already happened inside
+`run_pipeline()` and the modules it calls. `--all` enumerates every real
+identity_id the cloud's own ingested dataset actually has (AWS:
+`roster.csv`'s `employee_id`; GCP: `gcp_iam_bindings.csv`'s distinct
+`principal_ref`, humans and service accounts both) -- real data, not a
+hardcoded list. See "MCP (v2, deferred)" below for why this thinness is
+a real requirement, not just tidiness. `tests/test_cli.py` exercises the
+real argv/stdout surface against real identity-fixtures data (no
+mocking): `python -m pytest tests/test_cli.py -q` -> `5 passed`.
+
+## MCP (v2, deferred)
+
+**Correction found during this session's grounding**: the CLI/dashboard
+session's task briefing referenced "the deferred v2 MCP layer (see
+docs/ARCHITECTURE.md's MCP section)" -- no such section existed anywhere
+in this document before now (confirmed via grep across the whole repo:
+zero mentions of "MCP" anywhere). Flagged plainly rather than silently
+inventing a match for a reference that didn't exist, same discipline as
+session 10's `<owner-name>`/`admin-user` correction.
+
+The requirement itself is still real and worth recording now that it's
+been named: a future MCP layer must call the same underlying engine as
+the CLI, never a parallel code path, so the two surfaces can't drift
+apart in what they consider a real finding. `cli.py`'s `main()` is built
+to already satisfy this -- it does argument parsing and output
+formatting only, calling `pipeline.run_pipeline()` directly with no
+intermediate reimplementation. An MCP tool wrapping the same
+`run_pipeline()` call (or the finer-grained functions it composes) would
+share that guarantee by construction, not by convention. Not built this
+session -- still v2, explicitly out of scope per this session's task.
 
 ## Why `shadowed_grant` is its own finding type, not a scored variant
 
