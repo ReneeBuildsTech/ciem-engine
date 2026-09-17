@@ -4,6 +4,7 @@ from .fixtures_source import (
     IngestedDataset,
     ingest_gcp_from_fixtures,
     GcpIngestedDataset,
+    load_identity_bridge,
 )
 from .gcp_grants import build_gcp_identities
 
@@ -12,4 +13,5 @@ __all__ = [
     "build_identities", "GROUP_POLICIES",
     "ingest_gcp_from_fixtures", "GcpIngestedDataset",
     "build_gcp_identities",
+    "load_identity_bridge",
 ]

@@ -67,13 +67,64 @@ assumed to be queryable live -- so `mig_findings` is now a required
 parameter, shaped like rows read from `mcig_governance_findings`
 (dicts with at least `identity` and `finding_type`; `okta_username` is
 accepted but ignored since it plays no role in this join).
+
+## Real identity-bridge translation (this session)
+
+MIG's real findings key `identity` by MIG's own identity strings
+(`admin-user`, `orphan-drift-user`, etc.) -- not by any identity-fixtures
+identity_id. Session 10 above only ever demonstrated the join against
+`SYNTHETIC_MIG_FINDINGS` that (necessarily, at the time) reused
+identity-fixtures' own keys directly as a stand-in, since no real bridge
+existed yet to translate between the two identity spaces.
+
+identity-fixtures now ships a real, committed declared alias bridge
+(`bridge/identity_bridge.json`, loaded via `ingestion.load_identity_bridge()`
+-- see that function's own docstring for a real, flagged packaging gap
+in how it's currently located). `correlate_with_mig_findings()` takes an
+optional `identity_bridge` parameter: when given, each MIG finding's
+`identity` is looked up in the bridge's `bridges[]` rows by
+`mig_identity`, and translated to that row's real `fixture_identity`
+before the join runs -- exactly the real, declared translation this
+whole mechanism exists for. `identity_bridge=None` (the default)
+preserves this function's original, pre-bridge behavior byte-for-byte,
+so every existing caller/test that passes MIG-shaped rows already keyed
+by a real identity-fixtures identity_id keeps working unchanged.
+
+`CorrelatedFinding.match_quality` carries the bridge row's own
+`exact`/`approximate` label through to the caller -- **never silently
+dropped**. An `approximate` bridge-derived correlation (e.g. `orphan-svc`)
+must stay distinguishable downstream from an `exact` one
+(`orphan-drift-user`), not flattened into one confidence-free blob;
+`None` only when no bridge was used at all (the pre-bridge behavior,
+where there is no match-quality concept to report).
+
+## The NHI/claude-code path is deliberately separate, not forced through this same join
+
+`identity_bridge`'s `nhi_registry` section is structurally different
+from `bridges[]`: a real, external, non-fixture identity (`claude-code`)
+with no identity-fixtures identity_id to join against at all -- it
+isn't part of identity-fixtures' AWS/GCP population, so there is no
+`ciem_finding.identity_id` it could ever match. Forcing it through
+`correlate_with_mig_findings()`'s identity-join model would mean
+inventing a fake ciem-engine finding for an identity this engine has
+never actually detected anything about. `resolve_nhi_identity()` below
+is a genuinely different operation instead: it resolves a real registry
+entry (proving the reference is real and where its real source of truth
+lives), not joining two finding lists by a shared key.
 """
 
 from dataclasses import dataclass
 
 from ciem_engine.findings import Finding
 
-__all__ = ["CorrelatedFinding", "correlate_with_mig_findings", "to_shared_lake_record"]
+__all__ = [
+    "CorrelatedFinding",
+    "correlate_with_mig_findings",
+    "to_shared_lake_record",
+    "NhiResolution",
+    "resolve_nhi_identity",
+    "nhi_resolution_to_shared_lake_record",
+]
 
 COMBINED_CONFIDENCE_BOOST = 0.25
 """A documented, deliberately simple placeholder -- not empirically
@@ -100,18 +151,38 @@ class CorrelatedFinding:
     while implementing, since a shadowed_grant correlation would
     otherwise have forced a made-up confidence onto a finding type that
     deliberately doesn't have one."""
+    match_quality: str | None = None
+    """The identity bridge's own 'exact'/'approximate' label for the
+    translation that produced this correlation (see this module's
+    docstring) -- never silently dropped, so an approximate-match
+    correlation (e.g. orphan-svc) stays distinguishable downstream from
+    an exact one (orphan-drift-user). None only when no identity_bridge
+    was passed to correlate_with_mig_findings() at all -- there is no
+    match-quality concept to report for a direct, un-translated join."""
 
 
-def to_shared_lake_record(finding: Finding, run_timestamp: str) -> dict:
+def to_shared_lake_record(finding: Finding, run_timestamp: str, *, correlation_basis: str | None = None) -> dict:
     """Shapes one ciem-engine Finding into the row dict a future
     okta_siem_db.ciem_engine_findings Glue table would read -- mirrors
     mcig_governance_findings' own row-per-finding shape (run_timestamp,
     finding_id, finding_type, identity, detail, remediated), minus
     okta_username (no Okta angle here) plus nothing else added. Pure
     shaping only -- no S3 write, no live table exists yet to write to
-    (see this module's docstring)."""
+    (see this module's docstring).
+
+    `correlation_basis` (new this session): pass `"declared_alias"` when
+    shaping a finding that reached the shared lake *through* the real
+    identity bridge (e.g. `to_shared_lake_record(correlated.ciem_finding,
+    ts, correlation_basis="declared_alias")`) -- the marker a downstream
+    consumer (dashboard, shared lake) needs to distinguish a
+    bridge-derived correlation from a future directly-matched one, once
+    the real identity-population gap this bridge stands in for is
+    someday closed for real. Omitted from the output dict entirely
+    (not present, not merely null) when not given, so every existing
+    caller shaping a plain, non-correlated Finding gets the exact same
+    output shape as before this session -- zero regressions."""
     finding_id = f"{finding.identity_id}:{finding.finding_type.value}:{finding.permission}"
-    return {
+    record = {
         "run_timestamp": run_timestamp,
         "finding_id": finding_id,
         "finding_type": finding.finding_type.value,
@@ -128,10 +199,15 @@ def to_shared_lake_record(finding: Finding, run_timestamp: str) -> dict:
         # future Athena UNION-style query across both tables doesn't need
         # a schema-shape special case for this one field.
     }
+    if correlation_basis is not None:
+        record["correlation_basis"] = correlation_basis
+    return record
 
 
 def correlate_with_mig_findings(
-    ciem_findings: list[Finding], mig_findings: list[dict]
+    ciem_findings: list[Finding],
+    mig_findings: list[dict],
+    identity_bridge: dict | None = None,
 ) -> list[CorrelatedFinding]:
     """For every ciem-engine finding whose identity also appears in
     mig_findings (rows shaped like mcig_governance_findings), emit one
@@ -139,7 +215,39 @@ def correlate_with_mig_findings(
     than one MIG finding_type on record, and each is independently a
     stronger signal alongside the same ciem finding, mirroring how
     findings/shadowed.py emits one finding per covering broad grant
-    rather than collapsing multiple real matches into one."""
+    rather than collapsing multiple real matches into one.
+
+    `identity_bridge` (new this session, optional): identity-fixtures'
+    real bridge/identity_bridge.json (see
+    ingestion.load_identity_bridge()). When given, each mig_findings
+    row's `identity` (a real MIG identity string, e.g.
+    "orphan-drift-user") is translated through the bridge's `bridges[]`
+    to its real `fixture_identity` before the join runs, and the
+    matching row's `match_quality` ("exact"/"approximate") is carried
+    onto every CorrelatedFinding produced from it -- never dropped. A
+    MIG identity with no bridge row, or a bridge row with no
+    fixture_identity (e.g. orphan-svc, whose alias lives in nhi_registry
+    instead -- see resolve_nhi_identity()), contributes no correlation
+    from this function; that's the NHI path's job, not this one's.
+
+    `identity_bridge=None` (the default) preserves this function's
+    original, pre-bridge behavior exactly: `mig_findings` rows are
+    joined directly on `identity` as already being a real
+    identity-fixtures identity_id, no translation attempted -- every
+    existing caller keeps working unchanged."""
+    if identity_bridge is not None:
+        bridge_by_mig_id = {row["mig_identity"]: row for row in identity_bridge.get("bridges", [])}
+        translated_mig_findings = []
+        for row in mig_findings:
+            bridge_row = bridge_by_mig_id.get(row["identity"])
+            if bridge_row is None or bridge_row.get("fixture_identity") is None:
+                continue
+            translated = dict(row)
+            translated["identity"] = bridge_row["fixture_identity"]
+            translated["_match_quality"] = bridge_row["match_quality"]
+            translated_mig_findings.append(translated)
+        mig_findings = translated_mig_findings
+
     mig_findings_by_identity: dict[str, list[dict]] = {}
     for row in mig_findings:
         mig_findings_by_identity.setdefault(row["identity"], []).append(row)
@@ -158,7 +266,68 @@ def correlate_with_mig_findings(
                     ciem_finding=ciem_finding,
                     mig_finding_type=mig_row["finding_type"],
                     combined_confidence=combined_confidence,
+                    match_quality=mig_row.get("_match_quality"),
                 )
             )
 
     return correlated
+
+
+@dataclass
+class NhiResolution:
+    """A resolved real entry from identity_bridge's nhi_registry --
+    structurally distinct from CorrelatedFinding on purpose (see this
+    module's docstring on why the NHI path doesn't share
+    correlate_with_mig_findings()'s join model): there is no
+    ciem_finding, mig_finding_type, or combined_confidence here, because
+    there are no two finding lists being joined -- this is "is this a
+    real, recognized NHI identity, and where does its real source of
+    truth live," not a detection result."""
+
+    nhi_id: str
+    identity_name: str
+    principal_type: str
+    source_system: str
+    source_of_truth_ref: str
+    correlation_basis: str = "declared_alias"
+
+
+def resolve_nhi_identity(identity_name: str, identity_bridge: dict) -> NhiResolution | None:
+    """Looks up `identity_name` (e.g. "claude-code") in
+    identity_bridge's nhi_registry.entries by identity_name. Returns
+    None if not registered -- callers must not fabricate a resolution
+    for an identity this registry doesn't actually recognize."""
+    entries = identity_bridge.get("nhi_registry", {}).get("entries", [])
+    for entry in entries:
+        if entry["identity_name"] == identity_name:
+            return NhiResolution(
+                nhi_id=entry["nhi_id"],
+                identity_name=entry["identity_name"],
+                principal_type=entry["principal_type"],
+                source_system=entry["source_system"],
+                source_of_truth_ref=entry["source_of_truth_ref"],
+            )
+    return None
+
+
+def nhi_resolution_to_shared_lake_record(resolution: NhiResolution, run_timestamp: str) -> dict:
+    """Shapes a real NhiResolution into a shared-lake-compatible row --
+    mirrors to_shared_lake_record()'s top-level shape (run_timestamp,
+    finding_id, finding_type, identity, detail, remediated,
+    correlation_basis), but for a resolved NHI reference, not a scored
+    Finding: there is no confidence/rationale/verified_safe to shape
+    here, since resolving a registry entry isn't a detection result."""
+    return {
+        "run_timestamp": run_timestamp,
+        "finding_id": f"{resolution.identity_name}:nhi_registry_resolution",
+        "finding_type": "nhi_registry_resolution",
+        "identity": resolution.identity_name,
+        "detail": {
+            "nhi_id": resolution.nhi_id,
+            "principal_type": resolution.principal_type,
+            "source_system": resolution.source_system,
+            "source_of_truth_ref": resolution.source_of_truth_ref,
+        },
+        "remediated": 0,
+        "correlation_basis": resolution.correlation_basis,
+    }

@@ -1,5 +1,122 @@
 # Build Log -- ciem-engine
 
+## Real Identity-Bridge Correlation (2026-09-17, session 13)
+
+Session 10 built a real join mechanism but could only prove it against
+an explicitly-labeled synthetic MIG-findings fixture, since no real
+translation existed between MIG's real identity space and
+identity-fixtures' own. identity-fixtures has since shipped a real,
+committed declared alias bridge for exactly this. This session wires
+`correlate_with_mig_findings()` to actually use it.
+
+### Investigated before writing any code
+
+- Re-read identity-fixtures' real `bridge/identity_bridge.json` and
+  `docs/SCHEMA.md` fresh, not trusted from memory of writing them in an
+  earlier session -- correctly caught a real, live discrepancy this
+  way: my own test's first draft assumed `orphan-svc`'s real bridge
+  row still had its GCP SA value under `nhi_identity` (its original,
+  since-corrected placement); the real, current committed file has it
+  under `fixture_identity` (identity-fixtures' own field-placement fix,
+  applied after this bridge was first built). Caught by the test
+  failing against the real file, not assumed correct -- fixed the test,
+  not the file (this session doesn't touch identity-fixtures at all).
+- Confirmed identity-fixtures' installed version actually contains the
+  bridge, and how: `pip show identity_fixtures` / `direct_url.json`
+  show an *editable* local-checkout install
+  (`file:///home/DENYLIST_ENTRY_19/identity-fixtures`), so
+  `identity_fixtures.__file__` resolves into the live, real source
+  tree -- not a frozen/stale snapshot, the "stale venv" class of trap
+  this build has hit before. Verified live: constructed the real
+  package-root-to-bridge-file path arithmetic and confirmed it
+  actually resolves to the real, current file and parses.
+- **A real, flagged packaging gap found in the process, not fixed
+  here**: `bridge/identity_bridge.json` lives at identity-fixtures'
+  repo root, a sibling of `src/`, not inside `identity_fixtures.data`
+  (the package's own real, `importlib.resources`-served data
+  directory the way `roster.csv` etc. are shipped). That means this
+  session's loader only works for identity-fixtures' local editable
+  install -- not its own documented real distribution mechanism (`pip
+  install git+https://github.com/ReneeBuildsTech/identity-fixtures.git`),
+  which would only vendor the `src/identity_fixtures` tree. Flagged in
+  the loader's own docstring and `docs/ARCHITECTURE.md`, not fixed:
+  this session is ciem-engine-side consumption only, and
+  identity-fixtures' own bridge/roster files are explicitly out of
+  scope to touch.
+- Confirmed `ciem_engine/ingestion/fixtures_source.py` is genuinely the
+  sole `identity_fixtures` import boundary (grepped the whole `src/`
+  tree) before adding `load_identity_bridge()` there -- the same
+  module's own docstring already states this rule; followed it rather
+  than adding a second import site.
+- Confirmed nothing else in `ciem_engine/src/` already constructs a
+  `Finding`/`CorrelatedFinding` from bridge data before building
+  anything -- `shadowed_grant_to_finding()` (session 10) is the only
+  existing `Finding` adapter, and it has nothing to do with the bridge.
+
+### Built
+
+- `ingestion.load_identity_bridge()` -- loads the real bridge from the
+  installed package; raises a specific `FileNotFoundError` naming the
+  real packaging-gap reason if the path arithmetic ever doesn't
+  resolve, rather than a bare crash.
+- `correlate_with_mig_findings()` gained an optional `identity_bridge`
+  parameter: translates each MIG finding's real identity string through
+  the bridge's `bridges[]` to a real identity-fixtures `identity_id`
+  before joining. `identity_bridge=None` (default) preserves the
+  original, pre-bridge direct-join behavior exactly -- confirmed by a
+  dedicated regression test, not just left unverified.
+- `CorrelatedFinding` gained `match_quality: str | None = None`,
+  carrying the bridge row's `exact`/`approximate` label through --
+  never silently dropped, per explicit instruction.
+- `to_shared_lake_record()` gained an optional `correlation_basis`
+  keyword (default `None`, key omitted entirely from the output dict
+  when not given -- confirmed by a dedicated test that the default
+  export shape is byte-identical to before this session).
+- `NhiResolution` dataclass, `resolve_nhi_identity()`,
+  `nhi_resolution_to_shared_lake_record()` -- the NHI/`claude-code`
+  path, deliberately **not** forced through `correlate_with_mig_findings()`'s
+  join model: `claude-code` isn't part of identity-fixtures' AWS/GCP
+  population at all, so there's no `ciem_finding` to join against.
+  Resolves a real registry entry instead.
+
+### A better proof than originally planned, found because the shape check failed first
+
+`orphan-svc`'s real bridge row (once verified fresh, per above) has its
+GCP SA alias under `fixture_identity`, not `nhi_identity` as originally
+assumed -- meaning it supports a real MIG<->fixture correlation too,
+on the GCP side, not just a negative "this correctly produces nothing"
+test as first drafted. Used `run_pipeline(Cloud.GCP, [sa_id])` (this
+repo's own real GCP detection pipeline) to get a real
+`UNUSED_SERVICE_ACCOUNT_KEY` finding for `sa-finance-adhoc-export@...`
+rather than hand-build one, giving a third, GCP-side real correlation
+proof -- confirming the join works uniformly whether `fixture_identity`
+holds an AWS `employee_id` or a GCP `sa_id`.
+
+### Real test results
+
+`tests/test_real_bridge_correlation.py` (new) -- 8 tests, all against
+the real, loaded identity-fixtures bridge and real ciem-engine findings
+(heuristic scores for `EMP0004`/`EMP0430`, `run_pipeline()` output for
+the GCP SA), not mocked or asserted against inline stand-in data: the
+bridge's real shape, three real correlations (AWS exact, AWS
+approximate, GCP approximate) proving non-negotiable #5 for the
+identity bridge specifically, the NHI path resolving and correctly
+failing to resolve an unregistered identity, and two explicit
+regression checks (no-bridge direct-join behavior unchanged,
+`to_shared_lake_record()`'s default shape unchanged).
+`python -m pytest tests/ -q` -> **73 passed** (65 prior + 8 new), zero
+regressions.
+
+### Explicitly not touched
+
+identity-fixtures' own `bridge/identity_bridge.json`/roster/GCP files
+(the packaging-gap finding is flagged, not fixed, per explicit scope);
+MIG's real `config/identity_map.json`; live Athena/Glue provisioning
+for `ciem_engine_findings` (still not built, per session 10); real
+end-to-end correlation against actual MIG output (still blocked --
+MIG has never produced a real finding for any of its 5 lab identities,
+translation existing now doesn't change that).
+
 ## Real CLI + Grafana Dashboard (2026-09-17, session 12)
 
 Last piece of v1 scope. `cli.py` had been the session-1 placeholder

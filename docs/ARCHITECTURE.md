@@ -400,6 +400,107 @@ calibrate it against yet.
 `tests/test_mig_correlation.py` is the proof:
 `python -m pytest tests/test_mig_correlation.py -q` -> `6 passed`.
 
+### Real identity-bridge correlation (session, real bridge now exists)
+
+identity-fixtures now ships a real, committed **declared** identity-alias
+bridge (`bridge/identity_bridge.json`) between MIG's real
+`config/identity_map.json` identities and identity-fixtures' own
+population -- built specifically to unblock the identity-overlap gap
+above. "Declared" matters: every row is a chosen test alias
+(`bridge/identity_bridge.json`'s own top-level `_description` says the
+same), never a claim that, say, `orphan-drift-user` and `EMP0004` are
+"the same identity" in any real-world sense. This does **not** mean the
+real MIG-output gap above is closed -- MIG still has never produced a
+real finding for any of its 5 lab identities, so `mig_findings` inputs
+remain necessarily synthetic (see `tests/test_mig_correlation.py`'s own
+docstring, unchanged). What changed: the **translation step** between
+the two identity spaces is now real, not a stand-in.
+
+**`ingestion.load_identity_bridge()`** loads the real bridge from the
+installed identity-fixtures package. Confirmed live before use, not
+assumed: `pip show identity_fixtures` / `direct_url.json` show this
+environment installs it as an editable local-checkout, so
+`identity_fixtures.__file__` resolves into the live source tree; the
+bridge file lives at that checkout's repo root, a sibling of `src/`, not
+inside the package's own `importlib.resources`-served data directory.
+**A real, flagged packaging gap, not fixed here**: this loader only
+works for a local editable install, not identity-fixtures' own
+documented real distribution mechanism (`pip install
+git+https://github.com/ReneeBuildsTech/identity-fixtures.git`), which
+would only vendor the `src/identity_fixtures` tree and never contain a
+repo-root `bridge/` directory at all. Raises a clear `FileNotFoundError`
+naming this if it ever runs against a real non-editable install. Fixing
+it means moving the bridge inside identity-fixtures' own package data --
+explicitly out of scope here (this session touches ciem-engine's
+consumption only, not identity-fixtures' bridge/roster files).
+
+**`correlate_with_mig_findings()` gained an optional `identity_bridge`
+parameter.** When given, each `mig_findings` row's `identity` (a real
+MIG identity string) is translated through the bridge's `bridges[]` to
+its real `fixture_identity` before the join runs, instead of assuming
+MIG's identity string already equals a ciem-engine `identity_id`
+directly. `identity_bridge=None` (the default) preserves the function's
+original, pre-bridge behavior exactly -- every existing caller keeps
+working unchanged, zero regressions. `CorrelatedFinding.match_quality`
+carries the bridge row's own `exact`/`approximate` label onto every
+correlation produced through it -- **never silently dropped**: an
+`approximate` correlation (e.g. `orphan-svc`) stays distinguishable
+downstream from an `exact` one (`orphan-drift-user`), not flattened
+into one confidence-free blob. `None` only when no bridge was used at
+all.
+
+**`correlation_basis` -- what it means and where it lives.**
+`to_shared_lake_record()` gained an optional `correlation_basis`
+keyword (default `None`, omitted from the output dict entirely when not
+given -- the exact same output shape as before this session for every
+plain, non-correlated `Finding` export). Pass `correlation_basis=
+"declared_alias"` when shaping a finding that reached the shared lake
+*through* the identity bridge -- the marker a downstream consumer
+(dashboard, shared lake) needs to tell a bridge-derived correlation
+apart from a future directly-matched one, once the real
+identity-population gap is someday closed for real and MIG's own
+identities line up with identity-fixtures' directly. Today, every
+correlation produced through `identity_bridge` should carry this marker
+when exported; a plain, non-bridge finding export should not.
+
+**The NHI/`claude-code` path is deliberately separate, not forced
+through the same join.** The bridge's `nhi_registry` section is
+structurally different from `bridges[]`: a real, external, non-fixture
+identity (`claude-code`, zero-trust-mcp's real agent identity) with no
+identity-fixtures `identity_id` to join against at all -- it was never
+part of identity-fixtures' AWS/GCP population, so there is no
+`ciem_finding` for it. `resolve_nhi_identity(identity_name,
+identity_bridge)` resolves a real registry entry (or `None` if
+unregistered) instead of joining two finding lists --
+`nhi_resolution_to_shared_lake_record()` shapes it into the same
+top-level row contract (`run_timestamp, finding_id, finding_type,
+identity, detail, remediated, correlation_basis`), always carrying
+`correlation_basis="declared_alias"`, but with no `confidence`/
+`rationale`/`verified_safe` in `detail` -- resolving a registry entry
+isn't a detection result.
+
+**Proven live, three ways, real bridge + real ciem-engine findings, not
+mocked (`tests/test_real_bridge_correlation.py`)**:
+1. `orphan-drift-user` -> `EMP0004` (exact match): a real heuristic
+   score against real activity data, correlated through the real,
+   loaded bridge against a MIG finding keyed by MIG's own real identity
+   string.
+2. `admin-user` -> `EMP0430` (approximate match): same mechanism,
+   confirms `match_quality` differs correctly from the exact case
+   above and isn't dropped.
+3. `orphan-svc` -> `sa-finance-adhoc-export@...` (approximate match, GCP
+   side): a real `UNUSED_SERVICE_ACCOUNT_KEY` finding from `run_pipeline()`
+   (this repo's own real GCP detection pipeline, not hand-built),
+   correlated through the same bridge -- confirms the join works
+   uniformly whether `fixture_identity` holds an AWS employee_id or a
+   GCP service-account id.
+4. `resolve_nhi_identity("claude-code", ...)` against the real loaded
+   bridge -- a genuinely different code path, proven separately.
+
+`python -m pytest tests/test_real_bridge_correlation.py -q` ->
+`8 passed`. Full suite: `python -m pytest tests/ -q` -> `73 passed`
+(65 prior + 8 new), zero regressions.
+
 ### 5. Observability parity from the start
 
 `ciem_engine/observability/metrics.py` -- registered since v0.1. Four

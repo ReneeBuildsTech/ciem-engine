@@ -34,8 +34,11 @@ this import breaks loudly (ImportError/AttributeError) rather than
 silently returning stale topology.
 """
 
+import json
 from dataclasses import dataclass
+from pathlib import Path
 
+import identity_fixtures
 import pandas as pd
 from identity_fixtures import (
     load_roster,
@@ -150,3 +153,53 @@ def ingest_gcp_from_fixtures() -> GcpIngestedDataset:
         all_project_ids=frozenset(PROJECTS_BY_ID.keys()),
         admin_tell_methods=GCP_ADMIN_TELL_METHODS,
     )
+
+
+def load_identity_bridge() -> dict:
+    """Loads identity-fixtures' real, committed declared identity-alias
+    bridge (`bridge/identity_bridge.json`) -- the mechanism
+    `correlation/mig_correlation.py` uses to translate a real MIG
+    identity string (e.g. `"orphan-drift-user"`) into a real
+    identity-fixtures identity_id (e.g. `"EMP0004"`) before joining a
+    real ciem-engine finding against a real MIG finding, since the two
+    populations share zero identity keys directly.
+
+    ## A real, flagged packaging gap -- this only works today because of *how* this host installs identity-fixtures
+
+    Confirmed live before writing this (`pip show identity_fixtures` /
+    `direct_url.json`): this environment installs identity-fixtures as
+    an *editable* local-checkout install
+    (`{"dir_info": {"editable": true}, "url": "file:///home/DENYLIST_ENTRY_19/
+    identity-fixtures"}`), so `identity_fixtures.__file__` resolves
+    into the real, live source checkout. `bridge/identity_bridge.json`
+    lives at that checkout's repo root, a *sibling* of `src/`, not
+    inside the installed package (`identity_fixtures.data`, shipped via
+    `importlib.resources` the way `roster.csv` etc. are). That means
+    this loader's path arithmetic below only resolves correctly for a
+    local editable/source-checkout install -- **not** identity-fixtures'
+    own documented real distribution mechanism (`pip install
+    git+https://github.com/ReneeBuildsTech/identity-fixtures.git`),
+    which only vendors the `src/identity_fixtures` tree and would never
+    contain a repo-root `bridge/` directory at all. This is a real
+    packaging gap in identity-fixtures (the bridge should move inside
+    `src/identity_fixtures/data/` and get a real `load_identity_bridge()`
+    of its own, loaded via `importlib.resources` like everything else)
+    -- flagged here, not fixed: this session is ciem-engine-side
+    consumption only, and identity-fixtures' own bridge/roster files are
+    explicitly out of scope to touch. Raises a clear, specific
+    `FileNotFoundError` rather than a bare path-lookup crash if this
+    ever runs against a real non-editable install where the assumption
+    doesn't hold, so the failure explains itself.
+    """
+    package_dir = Path(identity_fixtures.__file__).resolve().parent
+    repo_root = package_dir.parent.parent
+    bridge_path = repo_root / "bridge" / "identity_bridge.json"
+    if not bridge_path.exists():
+        raise FileNotFoundError(
+            f"identity-fixtures' bridge/identity_bridge.json not found at {bridge_path!r} -- "
+            "this loader only works against identity-fixtures' local editable/source-checkout "
+            "install, not a real git-URL wheel install (see load_identity_bridge()'s own "
+            "docstring for the real, flagged packaging gap this depends on)"
+        )
+    with open(bridge_path) as f:
+        return json.load(f)
