@@ -1,24 +1,33 @@
 """
 test_real_bridge_correlation.py -- proves non-negotiable #5 for the
 real identity bridge specifically: correlation through identity-
-fixtures' real, committed bridge/identity_bridge.json, loaded via
-ingestion.load_identity_bridge() against the actual installed package
--- not mocked, not asserted against an inline stand-in for it.
+fixtures' real, committed identity bridge, loaded via
+identity_fixtures.load_identity_bridge() -- the package's own real,
+importlib.resources-backed loader -- against the actual installed
+package, not mocked, not asserted against an inline stand-in for it.
+
+An earlier version of this file imported a ciem-engine-side
+`ingestion.load_identity_bridge()` wrapper, built while identity-fixtures'
+own packaging had a real gap (the bridge file was only reachable via a
+local editable install). That gap is fixed at the source now
+(identity-fixtures' own BUILD_LOG.md), so the wrapper was removed
+rather than kept as a second, now-redundant code path -- this file
+calls the real, single implementation directly.
 
 MIG findings themselves are still necessarily synthetic here -- see
 tests/test_mig_correlation.py's own module docstring: MIG has never
 actually produced a real finding for any of its 5 real lab identities.
-What's real and new in this file is the bridge *translation* step
-itself: a real MIG identity string (e.g. "orphan-drift-user"), run
-through the real, loaded bridge, correctly resolving to a real
-identity-fixtures identity_id (e.g. "EMP0004") before the join runs --
-that mechanism did not exist before this session.
+What's real here is the bridge *translation* step itself: a real MIG
+identity string (e.g. "orphan-drift-user"), run through the real,
+loaded bridge, correctly resolving to a real identity-fixtures
+identity_id (e.g. "EMP0004") before the join runs.
 """
 
 import pytest
+from identity_fixtures import load_identity_bridge
 
 from ciem_engine.findings.types import Finding, FindingType
-from ciem_engine.ingestion import ingest_from_fixtures, load_identity_bridge
+from ciem_engine.ingestion import ingest_from_fixtures
 from ciem_engine.correlation import (
     CorrelatedFinding,
     NhiResolution,

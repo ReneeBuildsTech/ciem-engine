@@ -77,10 +77,15 @@ identity_id. Session 10 above only ever demonstrated the join against
 identity-fixtures' own keys directly as a stand-in, since no real bridge
 existed yet to translate between the two identity spaces.
 
-identity-fixtures now ships a real, committed declared alias bridge
-(`bridge/identity_bridge.json`, loaded via `ingestion.load_identity_bridge()`
--- see that function's own docstring for a real, flagged packaging gap
-in how it's currently located). `correlate_with_mig_findings()` takes an
+identity-fixtures now ships a real, committed declared alias bridge,
+loaded via `identity_fixtures.load_identity_bridge()` -- the package's
+own real, `importlib.resources`-backed loader, proven against a fresh
+non-editable install (see identity-fixtures' own BUILD_LOG.md). An
+earlier version of this docstring pointed at a ciem-engine-side
+`ingestion.load_identity_bridge()` wrapper working around a packaging
+gap in identity-fixtures at the time; that gap is fixed at the source
+now, so the wrapper was removed rather than kept as a second,
+now-redundant code path. `correlate_with_mig_findings()` takes an
 optional `identity_bridge` parameter: when given, each MIG finding's
 `identity` is looked up in the bridge's `bridges[]` rows by
 `mig_identity`, and translated to that row's real `fixture_identity`
@@ -217,9 +222,9 @@ def correlate_with_mig_findings(
     findings/shadowed.py emits one finding per covering broad grant
     rather than collapsing multiple real matches into one.
 
-    `identity_bridge` (new this session, optional): identity-fixtures'
-    real bridge/identity_bridge.json (see
-    ingestion.load_identity_bridge()). When given, each mig_findings
+    `identity_bridge` (optional): identity-fixtures' real bridge data --
+    see `identity_fixtures.load_identity_bridge()`, the sole real
+    loader. When given, each mig_findings
     row's `identity` (a real MIG identity string, e.g.
     "orphan-drift-user") is translated through the bridge's `bridges[]`
     to its real `fixture_identity` before the join runs, and the

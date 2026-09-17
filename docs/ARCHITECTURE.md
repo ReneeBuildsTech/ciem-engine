@@ -403,12 +403,12 @@ calibrate it against yet.
 ### Real identity-bridge correlation (session, real bridge now exists)
 
 identity-fixtures now ships a real, committed **declared** identity-alias
-bridge (`bridge/identity_bridge.json`) between MIG's real
-`config/identity_map.json` identities and identity-fixtures' own
-population -- built specifically to unblock the identity-overlap gap
-above. "Declared" matters: every row is a chosen test alias
-(`bridge/identity_bridge.json`'s own top-level `_description` says the
-same), never a claim that, say, `orphan-drift-user` and `EMP0004` are
+bridge (real package data, `identity_fixtures.load_identity_bridge()`)
+between MIG's real `config/identity_map.json` identities and
+identity-fixtures' own population -- built specifically to unblock the
+identity-overlap gap above. "Declared" matters: every row is a chosen
+test alias (the bridge's own top-level `_description` says the same),
+never a claim that, say, `orphan-drift-user` and `EMP0004` are
 "the same identity" in any real-world sense. This does **not** mean the
 real MIG-output gap above is closed -- MIG still has never produced a
 real finding for any of its 5 lab identities, so `mig_findings` inputs
@@ -416,23 +416,36 @@ remain necessarily synthetic (see `tests/test_mig_correlation.py`'s own
 docstring, unchanged). What changed: the **translation step** between
 the two identity spaces is now real, not a stand-in.
 
-**`ingestion.load_identity_bridge()`** loads the real bridge from the
-installed identity-fixtures package. Confirmed live before use, not
-assumed: `pip show identity_fixtures` / `direct_url.json` show this
-environment installs it as an editable local-checkout, so
-`identity_fixtures.__file__` resolves into the live source tree; the
-bridge file lives at that checkout's repo root, a sibling of `src/`, not
-inside the package's own `importlib.resources`-served data directory.
-**A real, flagged packaging gap, not fixed here**: this loader only
-works for a local editable install, not identity-fixtures' own
+**`identity_fixtures.load_identity_bridge()` is the one real loader --
+import it directly, not through a ciem-engine wrapper.** A prior
+session found a real packaging gap here: identity-fixtures' bridge file
+lived at its repo root, a sibling of `src/`, not inside the package's
+own `importlib.resources`-served data directory, so it was only
+reachable via a local editable install -- not identity-fixtures' own
 documented real distribution mechanism (`pip install
-git+https://github.com/ReneeBuildsTech/identity-fixtures.git`), which
-would only vendor the `src/identity_fixtures` tree and never contain a
-repo-root `bridge/` directory at all. Raises a clear `FileNotFoundError`
-naming this if it ever runs against a real non-editable install. Fixing
-it means moving the bridge inside identity-fixtures' own package data --
-explicitly out of scope here (this session touches ciem-engine's
-consumption only, not identity-fixtures' bridge/roster files).
+git+https://github.com/ReneeBuildsTech/identity-fixtures.git`). A
+ciem-engine-side `ingestion.load_identity_bridge()` was built as a
+stopgap around that, with its own path arithmetic against
+`identity_fixtures.__file__`.
+
+**That gap is fixed at the source now** (identity-fixtures moved the
+bridge into its own package data and shipped a real
+`load_identity_bridge()` of its own -- see identity-fixtures'
+`BUILD_LOG.md`, proven there against a fresh non-editable wheel
+install, not just `pip install -e .`). This session removed
+ciem-engine's own now-superseded wrapper rather than keep it as a
+second, parallel code path -- the same "no parallel code path"
+discipline this build already applies elsewhere (zero-trust-mcp's v2
+MCP layer, the hybrid-scoring no-blending rule above). Confirmed before
+removing anything, not assumed equivalent: diffed both
+implementations' real output against the same real bridge data first,
+and found ciem-engine's own copy was actually **broken**, not merely
+redundant -- it hardcoded the bridge's old, pre-fix path, which
+identity-fixtures' packaging correction had already moved. `ingestion.py`
+no longer imports or re-exports `load_identity_bridge` at all; every
+caller (`correlate_with_mig_findings()`'s callers,
+`tests/test_real_bridge_correlation.py`) imports
+`identity_fixtures.load_identity_bridge` directly.
 
 **`correlate_with_mig_findings()` gained an optional `identity_bridge`
 parameter.** When given, each `mig_findings` row's `identity` (a real

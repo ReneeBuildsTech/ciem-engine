@@ -1,5 +1,85 @@
 # Build Log -- ciem-engine
 
+## Dedupe load_identity_bridge() (2026-09-17, session 14)
+
+identity-fixtures fixed its own packaging gap (moved the bridge into
+real package data, shipped its own `load_identity_bridge()`) after
+session 13 built a ciem-engine-side stopgap around it. Two
+implementations of the same lookup now existed across the two repos --
+this session collapses them to one, per the same "no parallel code
+path" discipline already locked in elsewhere (zero-trust-mcp's v2 MCP
+layer, the hybrid-scoring no-blending rule).
+
+### Investigated before changing anything
+
+- Confirmed the installed identity-fixtures version genuinely has the
+  real loader -- not from `pip freeze` alone, the same "stale venv"
+  trap this build has hit twice before: `direct_url.json` shows a real
+  editable install pointing at the live checkout, and
+  `identity_fixtures.load_identity_bridge` is genuinely present and
+  importable.
+- **Diffed the two implementations' real output before touching
+  either, per explicit instruction not to assume equivalence**: found
+  they were not equivalent at all -- ciem-engine's own
+  `ingestion.load_identity_bridge()` **raised `FileNotFoundError`**,
+  because it hardcoded a path (`bridge/identity_bridge.json`) that
+  identity-fixtures' own packaging fix had already moved. Confirmed
+  the real, current blast radius before writing any fix code: `pytest
+  tests/ -q` showed 6 real test errors in `test_real_bridge_correlation.py`
+  (not 6 failures from a stale assumption -- 6 genuine `FileNotFoundError`
+  crashes), meaning this was an active regression, not a theoretical
+  duplication to clean up at leisure.
+- Grepped the whole repo for every call site of ciem-engine's own
+  `load_identity_bridge` before removing it: the implementation itself
+  (`fixtures_source.py`), its re-export (`ingestion/__init__.py`), two
+  docstring-only mentions in `mig_correlation.py` (neither
+  `correlate_with_mig_findings()` nor `resolve_nhi_identity()` calls
+  the loader internally -- both take `identity_bridge: dict` as a
+  parameter, confirmed by reading the actual function bodies, not
+  assumed), and one real import in `tests/test_real_bridge_correlation.py`.
+  Checked for any test exercising the old implementation's internals
+  directly (its path arithmetic, its `FileNotFoundError` message) --
+  found none; every existing test only ever used the loader's output,
+  so nothing needed reworking beyond a straightforward import repoint.
+
+### Fixed
+
+- Removed `load_identity_bridge()` from `ingestion/fixtures_source.py`
+  entirely (plus its now-unused `json`/`Path`/bare `identity_fixtures`
+  imports) -- replaced with a comment explaining why it's gone and
+  where the real one lives now, so a future reader doesn't wonder if it
+  was deleted by accident.
+- `ingestion/__init__.py` no longer imports or re-exports
+  `load_identity_bridge` at all -- **no thin wrapper kept "just in
+  case"**, per explicit instruction; that would still be a second code
+  path with extra steps.
+- `mig_correlation.py`'s two docstring references updated to point at
+  `identity_fixtures.load_identity_bridge()` directly.
+- `tests/test_real_bridge_correlation.py` repointed to `from
+  identity_fixtures import load_identity_bridge` -- the fixture that
+  calls it is otherwise unchanged, since it was always exercising the
+  loader's output, never its internals.
+- `docs/ARCHITECTURE.md` updated to name
+  `identity_fixtures.load_identity_bridge()` as the one real loader,
+  with the dedup (and the real reason -- a broken hardcoded path, not
+  just tidiness) recorded plainly.
+
+### Real test results
+
+`python -m pytest tests/ -q` -> **73 passed** (the 6 real errors found
+above are gone; zero regressions elsewhere). Re-ran
+`tests/test_real_bridge_correlation.py` specifically and confirmed all
+four non-negotiable-#5 proofs from session 13 (AWS exact match, AWS
+approximate match, GCP approximate match, the NHI/`claude-code` path)
+still produce identical real output through the single real loader --
+`8 passed`.
+
+### Confirmed: exactly one implementation across both repos
+
+`grep -rln "^def load_identity_bridge"` across both `ciem-engine/src/`
+and `identity-fixtures/src/` returns exactly one hit --
+`identity-fixtures/src/identity_fixtures/loaders.py`.
+
 ## Real Identity-Bridge Correlation (2026-09-17, session 13)
 
 Session 10 built a real join mechanism but could only prove it against
