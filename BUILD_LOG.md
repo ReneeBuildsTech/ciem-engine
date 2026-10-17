@@ -104,7 +104,7 @@ committed declared alias bridge for exactly this. This session wires
 - Confirmed identity-fixtures' installed version actually contains the
   bridge, and how: `pip show identity_fixtures` / `direct_url.json`
   show an *editable* local-checkout install
-  (`file:///home/DENYLIST_ENTRY_19/identity-fixtures`), so
+  (`file://~/identity-fixtures`), so
   `identity_fixtures.__file__` resolves into the live, real source
   tree -- not a frozen/stale snapshot, the "stale venv" class of trap
   this build has hit before. Verified live: constructed the real
@@ -624,7 +624,7 @@ even checkable at all.
 
 `describe-domain` -> `InService` (`<sagemaker-domain-id>`); `list-apps` -> empty
 (no active Canvas app, no compute billing); execution role and
-`ciem-canvas-artifacts-DENYLIST_ENTRY_10` S3 bucket both present, bucket still
+`ciem-canvas-artifacts-<account-id>` S3 bucket both present, bucket still
 empty; auto-shutdown Lambda `Active`, its alarm still `OK`; `list-models`/
 `list-endpoints`/`list-training-jobs`/`list-auto-ml-jobs`/
 `list-model-package-groups` all still empty. No drift since the original
@@ -1261,7 +1261,7 @@ built on top of it. Nothing else was touched.
 ### Found before writing any code: this repo already existed
 
 The instructions for this session read like a fresh repo ("create a new
-repo `ciem-engine`"), but `/home/DENYLIST_ENTRY_19/ciem-engine` already had 3
+repo `ciem-engine`"), but `~/ciem-engine` already had 3
 commits on `origin/main`, real `identity-fixtures` ingestion, and a
 deployed SageMaker Domain/Canvas app from the v0.1 scaffold session below.
 Flagged this to Renee before writing anything rather than either
@@ -1409,7 +1409,7 @@ subnets, no new networking infrastructure provisioned). User profile
 `ciem-sagemaker-domain-execution-role` -- customer-managed policy
 `ciem-sagemaker-canvas-scoped`, not `AmazonSageMakerFullAccess` and not
 `DENYLIST_ENTRY_27`, scoped to this domain's own resources + a new
-`ciem-canvas-artifacts-DENYLIST_ENTRY_10` S3 bucket + SageMaker CloudWatch
+`ciem-canvas-artifacts-<account-id>` S3 bucket + SageMaker CloudWatch
 Logs. Two real findings along the way:
 
 1. **First domain creation attempt failed**: `ResourceNotFoundError:
