@@ -3,7 +3,8 @@ mig_correlation.py -- non-negotiable #4: reuse MIG's ITDR Sub-wave 3
 cross-project correlation pattern (shared Athena/Glue data lake, findings
 from separate tools joined by identity, surfaced as one stronger
 correlated finding rather than two separate weaker ones -- see MIG's
-ADR-008 and the P3/P4 cross-project correlation work in its BUILD_LOG).
+ADR-008 and the okta-aws-siem-stage2 / iam-auditor-ai cross-project
+correlation work in its BUILD_LOG).
 
 ## Investigated before writing anything: MIG's real pattern, and a real blocker
 
@@ -13,9 +14,9 @@ to `s3://org-siem-logs/source=mcig_governance/year=Y/month=M/day=D/
 run_<ts>.jsonl`; `terraform/shared_lake_export.tf` registers that as Glue
 table `okta_siem_db.mcig_governance_findings`
 (`run_timestamp, finding_id, finding_type, identity, okta_username,
-detail, remediated`). When `iam-auditor-ai` (P4) needed the same shared
+detail, remediated`). When `iam-auditor-ai` needed the same shared
 catalog, it got its OWN sibling table (`iam_auditor_findings`) rather
-than being forced into MIG's row shape, because P4's real export is
+than being forced into MIG's row shape, because iam-auditor-ai's real export is
 array-per-scan-run, not row-per-finding -- ADR-008 documents that as a
 deliberate, permanent difference. This module follows the same
 established precedent: `to_shared_lake_record()` below shapes
@@ -42,7 +43,7 @@ ciem-engine actually consumes. Checked every plausible join field
 (`employee_id`, `aws_iam_user`, `okta_username`, `full_name`, GCP
 `principal_ref`, GCP `sa_id`) against MIG's identity set: zero overlap on
 all of them. This is the exact same situation MIG's own Grafana panel
-already documents honestly for its P4 join (`k8s/grafana/dashboard.json`):
+already documents honestly for its iam-auditor-ai join (`k8s/grafana/dashboard.json`):
 "the join capability is real and tested... but... returns zero rows in
 production" because the two systems' flagged identities don't correspond
 to the same real population. `correlate_with_mig_findings()` below is
@@ -59,7 +60,7 @@ real MIG output.
 
 The original v0.1 stub's signature (`correlate_with_mig_findings(
 ciem_findings)`) implicitly assumed the join would happen server-side, in
-an Athena SQL query, the way MIG's real P3/P4 correlation dashboards
+an Athena SQL query, the way MIG's real cross-project correlation dashboards
 work. Building that requires the shared Glue table this module's
 docstring already says doesn't exist yet for ciem-engine. Doing the join
 in-process instead means this function needs MIG's findings as data, not

@@ -1,4 +1,4 @@
-# Architecture (v0.1 -- structure decided, logic mostly not built yet)
+# Architecture (v0.1 -- pipeline built on fixture data; Canvas-model scoring deliberately not trained)
 
 ciem-engine is a least-privilege recommendation engine for cloud IAM: it
 ingests identity/permission/activity data, computes **effective**
@@ -349,9 +349,9 @@ export_to_shared_lake()` writes one JSON object per finding to
 `s3://org-siem-logs/source=mcig_governance/...`, registered as Glue table
 `okta_siem_db.mcig_governance_findings`
 (`run_timestamp, finding_id, finding_type, identity, okta_username,
-detail, remediated`); when `iam-auditor-ai` (P4) needed the same shared
+detail, remediated`); when `iam-auditor-ai` needed the same shared
 catalog it got its own sibling table rather than being forced into MIG's
-row shape, since P4's real export is array-per-scan-run, not
+row shape, since `iam-auditor-ai`'s real export is array-per-scan-run, not
 row-per-finding. `to_shared_lake_record()` follows that same precedent --
 shapes a ciem-engine `Finding` into its own row-per-finding record
 (mirroring MIG's simpler shape, minus `okta_username`) for a future
@@ -368,7 +368,7 @@ keys with identity-fixtures' population (500 EMP-numbered employees, 12
 GCP service accounts) -- checked every plausible join field
 (`employee_id`, `aws_iam_user`, `okta_username`, `full_name`, GCP
 `principal_ref`, GCP `sa_id`) and found no overlap on any of them. This is
-the exact situation MIG's own Grafana panel already documents for its P4
+the exact situation MIG's own Grafana panel already documents for its `iam-auditor-ai`
 join (`k8s/grafana/dashboard.json`): "the join capability is real and
 tested... but... returns zero rows in production" because the two
 systems' flagged identities don't correspond to the same real population.
@@ -492,8 +492,8 @@ identity, detail, remediated, correlation_basis`), always carrying
 `rationale`/`verified_safe` in `detail` -- resolving a registry entry
 isn't a detection result.
 
-**Proven live, three ways, real bridge + real ciem-engine findings, not
-mocked (`tests/test_real_bridge_correlation.py`)**:
+**Proven live against the real bridge, not mocked
+(`tests/test_real_bridge_correlation.py`)**:
 1. `orphan-drift-user` -> `EMP0004` (exact match): a real heuristic
    score against real activity data, correlated through the real,
    loaded bridge against a MIG finding keyed by MIG's own real identity
@@ -501,18 +501,26 @@ mocked (`tests/test_real_bridge_correlation.py`)**:
 2. `admin-user` -> `EMP0430` (approximate match): same mechanism,
    confirms `match_quality` differs correctly from the exact case
    above and isn't dropped.
-3. `orphan-svc` -> `sa-finance-adhoc-export@...` (approximate match, GCP
-   side): a real `UNUSED_SERVICE_ACCOUNT_KEY` finding from `run_pipeline()`
-   (this repo's own real GCP detection pipeline, not hand-built),
-   correlated through the same bridge -- confirms the join works
-   uniformly whether `fixture_identity` holds an AWS employee_id or a
-   GCP service-account id.
+3. `orphan-svc` -> `sa-poc-ml-pipeline@...` (approximate match, GCP
+   side): the bridge row's `fixture_identity` is a real GCP
+   service-account id. identity-fixtures re-pointed this row from
+   `sa-finance-adhoc-export` (its commit `57f2b22`) after the first
+   version of this proof was written. The new target is an orphaned
+   service account with zero live bindings, so `run_pipeline()`
+   correctly finds nothing to flag and the join returns zero
+   correlated findings; the test pins that behaviour. The earlier
+   version joined 4 real `UNUSED_SERVICE_ACCOUNT_KEY` findings, which
+   the real bridge no longer offers. GCP join mechanics with a real
+   GCP finding are still covered by
+   `test_correlation_works_for_gcp_findings_too` in
+   `tests/test_mig_correlation.py` (real finding, synthetic MIG row).
 4. `resolve_nhi_identity("claude-code", ...)` against the real loaded
    bridge -- a genuinely different code path, proven separately.
 
 `python -m pytest tests/test_real_bridge_correlation.py -q` ->
 `8 passed`. Full suite: `python -m pytest tests/ -q` -> `73 passed`
-(65 prior + 8 new), zero regressions.
+(65 prior + 8 new), zero regressions, with `identity-fixtures` pinned
+in `pyproject.toml` to commit `bfaecf5`.
 
 ### 5. Observability parity from the start
 
@@ -721,6 +729,11 @@ Structure deliberately doesn't preclude these; none are built yet:
 `scripts/ingest_demo.py` pulls real data through
 `ciem_engine.ingestion.ingest_from_fixtures()` and prints real numbers
 (500 identities, ~75k activity events, etc.) -- the dependency on
-identity-fixtures works end to end. Everything else in this document is
-structure and interfaces, not working logic. See `BUILD_LOG.md` for what
-was actually built vs. scaffolded.
+identity-fixtures (a private repository) works end to end. That was the
+first scaffold. Since then effective-permissions computation, shadowed-
+grant and shadowed-binding detection, safe-simulation, heuristic scoring,
+MIG correlation, the pipeline and the CLI have been built; see
+`BUILD_LOG.md` for each session. The one piece still structure-only is
+`scoring/model.py::score_with_model`, which raises `NotImplementedError`
+because no Canvas model was trained (investigated for AWS and GCP, see
+`BUILD_LOG.md`).

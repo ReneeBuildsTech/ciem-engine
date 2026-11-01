@@ -66,9 +66,11 @@ def test_real_bridge_loads_and_has_the_expected_real_shape(identity_bridge):
     # own field-placement fix, corrected there after this repo's
     # bridge was first built); nhi_identity stays null. Verified here
     # directly rather than assumed from memory of the original,
-    # since-corrected shape.
+    # since-corrected shape. identity-fixtures later re-pointed this row
+    # from sa-finance-adhoc-export to sa-poc-ml-pipeline (its commit
+    # 57f2b22); pyproject.toml pins the version this test was updated for.
     assert by_mig_id["orphan-svc"]["fixture_identity"] == (
-        "sa-finance-adhoc-export@finance-reporting-7b1e4.iam.gserviceaccount.com"
+        "sa-poc-ml-pipeline@eng-prod-5f2a1.iam.gserviceaccount.com"
     )
     assert by_mig_id["orphan-svc"]["nhi_identity"] is None
 
@@ -143,31 +145,39 @@ def test_real_approximate_match_correlation_through_the_bridge_admin_user(identi
     assert result.combined_confidence <= 1.0
 
 
-def test_real_gcp_correlation_through_the_bridge_orphan_svc(identity_bridge):
+def test_real_gcp_bridge_target_is_an_orphaned_service_account_with_nothing_to_flag(identity_bridge):
     """Non-negotiable #5, real proof #3 (MIG<->fixture path, GCP side):
-    orphan-svc -> sa-finance-adhoc-export, an approximate-match bridge
-    row whose fixture_identity is a real GCP service account, not an
-    AWS employee_id -- confirms the join works uniformly across both
-    identity-fixtures populations. Uses run_pipeline() (this repo's own
-    real GCP detection pipeline) rather than hand-building a Finding,
-    for a real, independently-detected UNUSED_SERVICE_ACCOUNT_KEY
-    finding on this exact SA."""
+    orphan-svc -> sa-poc-ml-pipeline, an approximate-match bridge row
+    whose fixture_identity is a real GCP service account, not an AWS
+    employee_id.
+
+    identity-fixtures re-pointed this row from sa-finance-adhoc-export
+    (its commit 57f2b22) to sa-poc-ml-pipeline, an orphaned service
+    account with zero live IAM bindings. run_pipeline() correctly finds
+    nothing to flag on an account that holds no permissions, so the join
+    legitimately returns zero correlated findings. This test pins that
+    real behaviour instead of hand-building a finding for it.
+
+    What this no longer proves: a real, independently-detected GCP finding
+    joined through the real bridge. GCP join mechanics with a real GCP
+    finding are still covered by test_correlation_works_for_gcp_findings_too
+    in test_mig_correlation.py (real finding, synthetic MIG row)."""
     from ciem_engine.models import Cloud
     from ciem_engine.pipeline import run_pipeline
 
-    sa_id = "sa-finance-adhoc-export@finance-reporting-7b1e4.iam.gserviceaccount.com"
+    by_mig_id = {row["mig_identity"]: row for row in identity_bridge["bridges"]}
+    row = by_mig_id["orphan-svc"]
+    sa_id = row["fixture_identity"]
+    assert sa_id == "sa-poc-ml-pipeline@eng-prod-5f2a1.iam.gserviceaccount.com"
+    assert row["match_quality"] == "approximate"
+
     findings = run_pipeline(Cloud.GCP, [sa_id])
-    assert findings, "sa-finance-adhoc-export should have at least one real UNUSED_SERVICE_ACCOUNT_KEY finding"
-    assert all(f.finding_type == FindingType.UNUSED_SERVICE_ACCOUNT_KEY for f in findings)
+    assert not findings, "an orphaned service account with zero bindings has nothing for run_pipeline() to flag"
 
     mig_findings = [{"identity": "orphan-svc", "finding_type": "ORPHANED_ACCOUNT", "detail": {}, "remediated": 0}]
-
     correlated = correlate_with_mig_findings(findings, mig_findings, identity_bridge=identity_bridge)
 
-    assert len(correlated) == len(findings)
-    assert all(r.identity_id == sa_id for r in correlated)
-    assert all(r.match_quality == "approximate" for r in correlated)
-    assert all(r.mig_finding_type == "ORPHANED_ACCOUNT" for r in correlated)
+    assert correlated == []
 
 
 def test_real_nhi_resolution_for_claude_code_is_its_own_distinct_path(identity_bridge):

@@ -1,5 +1,26 @@
 # Build Log -- ciem-engine
 
+## Pin identity-fixtures; real-bridge tests follow its BRIDGE005 re-point (2026-10-31)
+
+A fresh install ran the suite as 71 passed, 2 failed, both in
+`tests/test_real_bridge_correlation.py`. Cause: identity-fixtures commit
+`57f2b22` (2026-09-17) re-pointed `orphan-svc`'s bridge row from
+`sa-finance-adhoc-export` to `sa-poc-ml-pipeline`, and `pyproject.toml` had
+no pin, so installs followed identity-fixtures' main branch. Against
+`0cde5c5` (the commit before the re-point) all 73 passed; against
+`bfaecf5` (its main at the time) 71 did.
+
+Changes: `pyproject.toml` pins identity-fixtures to `bfaecf5`. The bridge
+shape test expects the new mapping. The GCP correlation test now asserts
+what is true: `run_pipeline()` returns no findings for `sa-poc-ml-pipeline`
+(an orphaned service account with zero bindings has nothing to flag), so the
+join returns zero. That drops the earlier proof of a real, independently
+detected GCP finding joined through the real bridge; GCP join mechanics with
+a real finding stay covered by `test_correlation_works_for_gcp_findings_too`
+(synthetic MIG row). `docs/ARCHITECTURE.md` item 3 under the real-bridge
+proofs and the README's private-dependency note were updated to match.
+Verified: 73 passed against identity-fixtures `bfaecf5`.
+
 ## Dedupe load_identity_bridge() (2026-09-17, session 14)
 
 identity-fixtures fixed its own packaging gap (moved the bridge into
@@ -238,7 +259,7 @@ applied here to Grafana instead of Athena.
 `kubectl exec`'d into the live Prometheus pod and queried
 `ciem_recommendations_generated_total` directly: empty result vector.
 Cross-checked against the Pushgateway's own `/metrics` endpoint (reachable
-live via its NodePort, `http://DENYLIST_ENTRY_24:30091`): zero `ciem_*`
+live via its NodePort, `http://<node-ip>:30091`): zero `ciem_*`
 series, zero `push_time_seconds{job=~"ciem.*"}` entries. `run_pipeline()`
 had genuinely never executed outside `pytest` (which never sets
 `CIEM_PUSHGATEWAY_URL`). Matches the task's own anticipated finding
@@ -469,9 +490,9 @@ prose) writes one JSON object per finding to
 run_<ts>.jsonl`; `terraform/shared_lake_export.tf` registers it as Glue
 table `okta_siem_db.mcig_governance_findings`
 (`run_timestamp, finding_id, finding_type, identity, okta_username,
-detail, remediated`). `iam-auditor-ai` (P4) got its own sibling table
+detail, remediated`). `iam-auditor-ai` got its own sibling table
 (`iam_auditor_findings`) rather than being forced into MIG's row shape,
-since P4's real export is array-per-scan-run -- a documented, permanent
+since `iam-auditor-ai`'s real export is array-per-scan-run -- a documented, permanent
 precedent for "different real shape, different table" that this
 session's design follows too.
 
@@ -487,7 +508,7 @@ Checked every plausible join field against identity-fixtures' population
 (roster `employee_id`/`aws_iam_user`/`okta_username`/`full_name`, GCP
 `principal_ref`, GCP `sa_id`): zero overlap on all of them. This is the
 same situation MIG's own Grafana panel already documents honestly for
-its P4 join (`k8s/grafana/dashboard.json`) -- "the join capability is
+its `iam-auditor-ai` join (`k8s/grafana/dashboard.json`) -- "the join capability is
 real and tested... but... returns zero rows in production" -- one level
 removed. A second, independent gap found in the same pass: nothing in
 `ciem_engine/src/` ever actually constructed a generic `Finding` from a
