@@ -65,6 +65,8 @@ planted `shadow_permission` cases) come from it and can't be reproduced
 without that access. `pyproject.toml` pins it to a specific commit so the
 tests are reproducible; bump the pin on purpose when identity-fixtures changes.
 
+It is private for now while its data goes through a pre-release review, and is planned to be released separately.
+
 ## Run the proof
 
 ```bash
@@ -84,6 +86,8 @@ pytest tests/ -q
 ```
 
 Needs the [private dependency](#private-dependency) above.
+
+Last full run (2026-11-12): `73 passed`.
 
 ## Finding types
 
