@@ -36,7 +36,7 @@ to catch.
 whether MIG's real fixture identities (`config/identity_map.json`:
 `admin-user`, `guest-eve`, `guest-frank`, `orphan-drift-user`,
 `orphan-svc`, plus the live ungoverned GCP SA
-`DENYLIST_ENTRY_29@DENYLIST_ENTRY_28.iam.gserviceaccount.com`) share ANY key
+`DENYLIST_ENTRY_29@<gcp-project-id>.iam.gserviceaccount.com`) share ANY key
 with identity-fixtures' population (500 EMP-numbered employees, 12
 `sa-*@<project>.iam.gserviceaccount.com` service accounts) that
 ciem-engine actually consumes. Checked every plausible join field

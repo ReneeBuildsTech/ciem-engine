@@ -4,7 +4,7 @@ identity-fixtures data through the same real detection/scoring pipeline
 every other test file in this repo uses. `mig_findings` inputs are NOT
 real MIG output: MIG's real fixture identities (`admin-user`, `guest-eve`,
 `guest-frank`, `orphan-drift-user`, `orphan-svc`,
-`DENYLIST_ENTRY_29@DENYLIST_ENTRY_28.iam.gserviceaccount.com`) share zero keys
+`DENYLIST_ENTRY_29@<gcp-project-id>.iam.gserviceaccount.com`) share zero keys
 with identity-fixtures' population (checked every plausible join field --
 see mig_correlation.py's module docstring), so there is no real MIG row
 to correlate a real ciem-engine finding against today.

@@ -503,7 +503,7 @@ MIG's real `config/identity_map.json` canonical IDs are `admin-user`,
 the names in the original task framing -- `<owner-name>`/`eve-true`/
 `frank-true` don't appear anywhere in the real repo; flagged and
 corrected during grounding rather than silently used), plus the live
-ungoverned GCP SA `DENYLIST_ENTRY_29@DENYLIST_ENTRY_28.iam.gserviceaccount.com`.
+ungoverned GCP SA `DENYLIST_ENTRY_29@<gcp-project-id>.iam.gserviceaccount.com`.
 Checked every plausible join field against identity-fixtures' population
 (roster `employee_id`/`aws_iam_user`/`okta_username`/`full_name`, GCP
 `principal_ref`, GCP `sa_id`): zero overlap on all of them. This is the
@@ -1429,7 +1429,7 @@ subnets, no new networking infrastructure provisioned). User profile
 `<user-profile-name>`, Canvas app `InService`. Execution role
 `ciem-sagemaker-domain-execution-role` -- customer-managed policy
 `ciem-sagemaker-canvas-scoped`, not `AmazonSageMakerFullAccess` and not
-`DENYLIST_ENTRY_27`, scoped to this domain's own resources + a new
+`<iam-admin-user>`, scoped to this domain's own resources + a new
 `ciem-canvas-artifacts-<account-id>` S3 bucket + SageMaker CloudWatch
 Logs. Two real findings along the way:
 
