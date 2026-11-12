@@ -363,7 +363,7 @@ stops at producing the exact row dict, no boto3 call.
 **The real blocker, checked rather than assumed**: MIG's actual fixture
 identities (`config/identity_map.json`: `admin-user`, `guest-eve`,
 `guest-frank`, `orphan-drift-user`, `orphan-svc`, plus the live ungoverned
-GCP SA `DENYLIST_ENTRY_29@<gcp-project-id>.iam.gserviceaccount.com`) share zero
+GCP SA `<service-account-name>@<gcp-project-id>.iam.gserviceaccount.com`) share zero
 keys with identity-fixtures' population (500 EMP-numbered employees, 12
 GCP service accounts) -- checked every plausible join field
 (`employee_id`, `aws_iam_user`, `okta_username`, `full_name`, GCP
