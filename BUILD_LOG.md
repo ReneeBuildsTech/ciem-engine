@@ -138,7 +138,7 @@ committed declared alias bridge for exactly this. This session wires
   directory the way `roster.csv` etc. are shipped). That means this
   session's loader only works for identity-fixtures' local editable
   install -- not its own documented real distribution mechanism (`pip
-  install git+https://github.com/ReneeBuildsTech/identity-fixtures.git`),
+  install GIT_URL`),
   which would only vendor the `src/identity_fixtures` tree. Flagged in
   the loader's own docstring and `docs/ARCHITECTURE.md`, not fixed:
   this session is ciem-engine-side consumption only, and

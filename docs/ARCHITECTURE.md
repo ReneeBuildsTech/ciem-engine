@@ -423,7 +423,7 @@ lived at its repo root, a sibling of `src/`, not inside the package's
 own `importlib.resources`-served data directory, so it was only
 reachable via a local editable install -- not identity-fixtures' own
 documented real distribution mechanism (`pip install
-git+https://github.com/ReneeBuildsTech/identity-fixtures.git`). A
+GIT_URL`). A
 ciem-engine-side `ingestion.load_identity_bridge()` was built as a
 stopgap around that, with its own path arithmetic against
 `identity_fixtures.__file__`.

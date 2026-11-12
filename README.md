@@ -15,7 +15,7 @@ fixture data only and does not call a live AWS or GCP account. What's real:
 
 - **Ingestion** (AWS and GCP): pulls identities, the identity-map
   reconciliation table, and ~75k CloudTrail-style activity events from
-  [`identity-fixtures`](https://github.com/ReneeBuildsTech/identity-fixtures)
+  `identity-fixtures`
   (a private repository -- see [Private dependency](#private-dependency))
   as a real `pip` dependency (git URL, not vendored). Run
   `scripts/ingest_demo.py` to see real numbers, not stubs.
