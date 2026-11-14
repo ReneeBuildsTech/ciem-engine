@@ -44,27 +44,27 @@ def shadow_permission_ids(ground_truth) -> set[str]:
 
 @pytest.fixture(scope="module")
 def legit_admin_cohort_ids(real_identities, shadow_permission_ids) -> set[str]:
-    """identity-fixtures' 6-person 'legit admin' cohort: infra-administrators
+    """identity-fixtures' 6-person 'legit admin' cohort: platform-admins
     members who are NOT planted shadow_permission cases. Not a distinct
     ground_truth case_type of their own -- derived structurally, matching
     how the dataset actually distinguishes them (see docs/SCHEMA.md)."""
     infra_admin_ids = {
         employee_id
         for employee_id, identity in real_identities.items()
-        if "infra-administrators" in identity.group_memberships
+        if "platform-admins" in identity.group_memberships
     }
     return infra_admin_ids - shadow_permission_ids
 
 
 def test_union_of_direct_and_group_inherited_grants_with_provenance(real_identities):
     # EMP0146 is a planted shadow_permission case: one direct narrow
-    # policy (EngineeringS3ReadWrite) plus infra-administrators membership.
+    # policy (EngineeringS3ReadWrite) plus platform-admins membership.
     identity = real_identities["EMP0146"]
 
     resolved = resolve_grants(identity, GROUP_POLICIES)
     assert {g.source_name for g in resolved} == {"EngineeringS3ReadWrite", "AdministratorAccess"}
     inherited = next(g for g in resolved if g.source_name == "AdministratorAccess")
-    assert inherited.via_group == "infra-administrators"
+    assert inherited.via_group == "platform-admins"
     direct = next(g for g in resolved if g.source_name == "EngineeringS3ReadWrite")
     assert direct.via_group is None
 
@@ -143,7 +143,7 @@ def test_all_18_shadow_permission_cases_are_detected_and_only_those(
             assert finding.narrow_grant_source != "AdministratorAccess"
 
     # "and only those" -- across the entire real roster (not just the
-    # known infra-administrators cohort), nobody outside the 18 planted
+    # known platform-admins cohort), nobody outside the 18 planted
     # shadow_permission identities should ever produce a finding.
     all_flagged_ids = {
         employee_id
@@ -157,7 +157,7 @@ def test_legit_admin_cohort_produces_no_shadowed_grant_findings(
     real_identities, legit_admin_cohort_ids
 ):
     # This cohort exists in identity-fixtures specifically to catch an
-    # overly aggressive detector: they also hold infra-administrators
+    # overly aggressive detector: they also hold platform-admins
     # membership, so a detector that flags on group membership alone
     # (rather than on a genuinely narrow, non-admin direct grant) would
     # wrongly flag them too.

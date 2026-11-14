@@ -28,7 +28,7 @@ class FindingType(str, Enum):
     nothing about the identity's real effective permissions -- the actual
     risk is the broad grant, not the narrow one. Modeled directly on
     identity-fixtures' 18 planted shadow_permission cases, which are
-    themselves modeled on the real infra-administrators/AdministratorAccess
+    themselves modeled on the real platform-admins/AdministratorAccess
     finding in multicloud-identity-governance.
 
     Deliberately NOT scored on the same confidence scale as

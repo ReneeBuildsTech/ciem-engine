@@ -16,7 +16,7 @@ here rather than inventing a fabricated policy catalog:
    `s3:GetObject`. `ShadowedGrantFinding.shadowed_actions` will therefore
    contain policy names, not real IAM action strings, for this dataset.
 
-2. **`infra-administrators` maps to an `AdministratorAccess` grant.**
+2. **`platform-admins` maps to an `AdministratorAccess` grant.**
    This is stated as prose in identity-fixtures' `ground_truth.notes`
    (the answer key) but is a name-level fact, not fabricated statement
    content -- `AdministratorAccess` is a real, well-known AWS managed
@@ -46,7 +46,7 @@ __all__ = ["build_identities", "GROUP_POLICIES"]
 ADMIN_ADJACENT_POLICY_NAMES = frozenset({"IAMAdminScopedPolicy", "SecurityToolingPolicy"})
 
 GROUP_POLICIES: dict[str, list[Grant]] = {
-    "infra-administrators": [
+    "platform-admins": [
         Grant(
             source_name="AdministratorAccess",
             statements=(

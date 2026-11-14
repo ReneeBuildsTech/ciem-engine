@@ -80,7 +80,7 @@ def test_synthetic_wildcard_grant_with_real_admin_tell_activity_simulates_unsafe
     # only wildcard holders are the 15 shadow_binding cases, which are
     # built to never emit admin-tell events (confirmed empirically: zero
     # overlap between wildcard-grant holders and gcp_activity principals
-    # at all). Unlike the AWS side, where infra-administrators/
+    # at all). Unlike the AWS side, where platform-admins/
     # AdministratorAccess was shared by both the shadow and legit-admin
     # cohorts, GCP's legit-broad-access cohort holds a *different*,
     # non-wildcard role (roles/iam.securityAdmin) -- so there is no real

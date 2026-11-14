@@ -98,7 +98,7 @@ Last full run (2026-11-12): `73 passed`.
 - `shadowed_grant` -- a permission that's already fully covered by a broader
   grant elsewhere on the same identity (modeled on identity-fixtures' 18
   planted `shadow_permission` cases, which are themselves modeled on a real
-  `infra-administrators`/`AdministratorAccess` finding in MIG). Flagged as
+  `platform-admins`/`AdministratorAccess` finding in MIG). Flagged as
   its own category rather than scored like a normal unused-permission
   candidate -- see `docs/ARCHITECTURE.md`.
 - `shadowed_binding` -- GCP's name for the same relationship: a narrow

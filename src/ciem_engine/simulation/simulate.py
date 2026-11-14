@@ -28,7 +28,7 @@ rather than a false `would_break_observed_usage=False`.
 ## What IS genuinely decidable
 
 Whether removing a wildcard admin-level grant (`action="*"`, e.g. the
-`infra-administrators` -> `AdministratorAccess` mapping from
+`platform-admins` -> `AdministratorAccess` mapping from
 `aws_grants.py`) would have blocked any real observed activity.
 identity-fixtures' own `docs/SCHEMA.md` names the signal this dataset
 actually encodes for that question: "admin-tell" actions the

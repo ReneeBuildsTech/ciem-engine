@@ -820,7 +820,7 @@ AWS-mirroring shape holds for GCP: it does for the "safe" direction, but
 not symmetrically. All 15 wildcard-grant holders in this dataset (`roles/
 editor`, folder-level) are exactly the 15 `gcp_shadowed_binding` humans,
 and none show any `gcp_activity` at all -- confirmed by set intersection.
-Unlike AWS, where `infra-administrators` -> `AdministratorAccess` is
+Unlike AWS, where `platform-admins` -> `AdministratorAccess` is
 shared by both the shadow_permission and legit-admin cohorts (giving a
 natural safe/unsafe pair to test), GCP's 5-person legit-broad-access
 cohort holds a *different* role entirely (`roles/iam.securityAdmin`, real
@@ -1195,11 +1195,11 @@ Inspected the real interface first, as asked, rather than re-deriving it:
 load_ground_truth` were already proven working via the existing
 `ingestion/fixtures_source.py`. But `roster.csv`'s `aws_iam_groups` /
 `aws_iam_policies` columns are **opaque policy/group names only** --
-`infra-administrators`, `EngineeringS3ReadWrite`, `IAMAdminScopedPolicy`,
+`platform-admins`, `EngineeringS3ReadWrite`, `IAMAdminScopedPolicy`,
 etc. -- never actual IAM actions/resources. Checked the public loader
 API, the shipped data files, and the internal `identity_fixtures/
 generation/` source that built the CSVs: no policy catalog exists
-anywhere. The `infra-administrators` -> `AdministratorAccess` link is
+anywhere. The `platform-admins` -> `AdministratorAccess` link is
 stated only as English prose in `ground_truth.notes` (the answer key),
 never as structured data.
 
@@ -1214,7 +1214,7 @@ back:
    resources=("*",))`. Honest about what's actually knowable from this
    dataset; `ShadowedGrantFinding.shadowed_actions` therefore contains
    policy names (e.g. `EngineeringS3ReadWrite`), not real IAM action
-   strings, for this dataset. `infra-administrators` maps to a real
+   strings, for this dataset. `platform-admins` maps to a real
    `Grant(source_name="AdministratorAccess", ...)` with a genuine
    wildcard statement -- a name-level fact already encoded in
    `Grant.is_admin_level()`, not fabricated.
@@ -1256,7 +1256,7 @@ public exports.
   AWS-eligible identities, exactly the 18 planted identities are ever
   flagged, nobody else.
 - New: the 6-person legit-admin cohort (derived structurally as
-  `infra-administrators` members minus the shadow_permission set, not
+  `platform-admins` members minus the shadow_permission set, not
   hardcoded) produces zero shadowed-grant findings.
 
 Ground truth (`identity_fixtures.load_ground_truth`) is used directly in

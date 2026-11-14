@@ -97,7 +97,7 @@ only actually be safe because a group membership was covering the gap.
 **Real now, with a documented v1 boundary**: verified against the real
 identity-fixtures dataset (`tests/test_simulation.py`), but only for
 **wildcard admin-level grants** (`action="*"`, e.g. the
-`infra-administrators` -> `AdministratorAccess` mapping). identity-fixtures
+`platform-admins` -> `AdministratorAccess` mapping). identity-fixtures
 gives real granular IAM action strings in `activity.parquet`
 (`permission_used`) but never defines what real actions a narrow named
 policy (`EngineeringS3ReadWrite`, etc.) actually covers -- there is no
@@ -162,7 +162,7 @@ permission is wildcard or narrow.
   mechanism as AWS, real methods this time
   (`GCP_ADMIN_TELL_METHODS`, threaded through `GcpIngestedDataset` rather
   than imported again downstream). Real finding, reported not smoothed
-  over: unlike AWS (where `infra-administrators` -> `AdministratorAccess`
+  over: unlike AWS (where `platform-admins` -> `AdministratorAccess`
   is shared by both the shadow and legit-admin cohorts, giving a natural
   safe/unsafe pair), GCP's two broad-grant cohorts hold *different* roles
   -- the 15 `gcp_shadowed_binding` humans hold folder-level `roles/editor`
