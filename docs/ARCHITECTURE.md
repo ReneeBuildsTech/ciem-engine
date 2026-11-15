@@ -610,7 +610,7 @@ loads every `*.json` file it finds as its own dashboard, so a new
 ConfigMap produces a genuinely separate dashboard alongside MIG's own --
 the same "sibling table, not a forced shared shape" precedent ADR-008
 already set for `iam-auditor-ai`'s Glue table, applied here to Grafana
-instead. Lives in the MIG repo (`multicloud-identity-governance-NEW/k8s/
+instead. Lives in the MIG repo (`multicloud-identity-governance/k8s/
 grafana/ciem_engine_dashboard.json` + the playbook's one new task), since
 that's where all of this project's Grafana/Ansible infrastructure lives
 -- there is no ciem-engine-side k8s of its own.
