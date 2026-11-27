@@ -1,5 +1,124 @@
 # Build Log -- ciem-engine
 
+## Per-decision audit log (2026-11-26)
+
+Closes the "structured per-decision audit log" scoping gap, as v1 scope.
+Until now `run_pipeline()` recorded only aggregate Prometheus metrics; the
+CLI's stdout was the only per-finding output and nothing persisted it.
+
+### Found before writing any code, checked against the code
+
+- All 105 findings from a full run on both clouds (31 AWS, 74 GCP) are
+  verifiable. Every shadowed finding has `confidence` 1.0, although several
+  docstrings and docs said shadowed types have none.
+- `Finding` keeps neither `would_break_observed_usage` nor either
+  `verifiable` flag, so records have to be built where `run_pipeline()`
+  still has the simulation and score.
+- There is no decision or recommendation field anywhere, and
+  `run_pipeline()` does no correlation, so there is no `correlation_basis`
+  to record.
+- `unused_service_account_key` is emitted for permissions in use too (7 of
+  59).
+- The suite had 73 tests before this session.
+
+### Decision confirmed by the owner, 2026-11-26: shadowed-finding confidence
+
+Copying the broad-grant removal score onto a shadowed finding was a
+deliberate decision, made to give the "address the broad grant"
+recommendation an evidence-backed confidence. **The number is confidence in
+removing the broad grant, not in whether the narrow permission is used.**
+
+What the repo said before this confirmation: session 11 (below), the commit
+that created `pipeline.py`, recorded that the broad-grant result is
+attached to the finding "since 'address the broad grant' is that finding's
+own stated recommendation", and its tests assert 1.0. No written record
+said that this superseded the older "confidence is None for shadowed types"
+rule, and the same session restated that rule in `findings/types.py`.
+
+Every such statement is now treated as superseded. Updated:
+`docs/ARCHITECTURE.md` (correlation section and "Why `shadowed_grant` is
+its own finding type"), `README.md`, and docstrings in `findings/types.py`,
+`findings/shadowed.py` and `correlation/mig_correlation.py`. The v0.1
+scaffold and session 10 entries below are left as written; this entry
+supersedes them. `shadowed_grant_to_finding()` still returns `None`; the
+pipeline sets the value afterwards. No pipeline behavior changed.
+
+### Built
+
+- `observability/audit.py` (new): JSON Lines, `run_start` / `decision` /
+  `run_end`, schema version 1. Path from `CIEM_AUDIT_LOG_PATH`, else the
+  user state directory. File 0600, new directories 0700, append-only,
+  reopened per record under `flock`; refuses symlinks, non-regular files
+  and group- or other-accessible files; starts a new line after a cut-short
+  one; `fsync` at run end. Standard library only.
+- `pipeline.py`: the per-cloud functions now return each finding with its
+  simulation, score and grant sources, plus a skipped-identity count.
+  `run_pipeline()` is the single write site. Its signature and return value
+  are unchanged, as are detection, simulation, scoring, metric calls and
+  the CLI.
+- A write failure raises `AuditWriteError`: no findings, no metrics push.
+  `run_start` is written before ingestion.
+- No count of "evaluated but dropped as unverifiable" candidates: the
+  pipeline never drops one. Unverifiable narrow grants are never built as
+  candidates, so counting them would be new logic.
+- Design, schema, `identity_id` per cloud, failure behavior and a logrotate
+  snippet: `docs/ARCHITECTURE.md`, "Per-decision audit log". `README.md`
+  and `.env.example` updated.
+
+### Verification (2026-11-26)
+
+- `tests/test_audit.py` (new, 33 tests) and `tests/conftest.py` (new),
+  which redirects the audit path, `HOME` and `XDG_STATE_HOME` to tmp paths
+  for every test, since existing tests call `run_pipeline()`.
+- Null stays null is tested with real unverifiable narrow-grant results
+  (AWS and a GCP human) given to the record writer, plus one synthetic
+  pipeline test, because no real run produces one.
+- Full suite: `106 passed` (73 prior + 33 new). Also `106 passed` in a new
+  virtual environment with `identity-fixtures` installed from its pinned
+  git URL (`direct_url.json` commit `0e8f170`), not a local checkout.
+- Eight deliberate breakages of the new code, applied to a scratch copy,
+  were each caught by `tests/test_audit.py`.
+- Real CLI, `--all --json`, both clouds, temporary audit path, no
+  Pushgateway. AWS: 31 decision records (500 ids requested, 243 evaluated,
+  257 skipped). GCP: 74 (199 / 199 / 0), 7 of them `would_break`. No null
+  confidence. Records matched the CLI's findings one-to-one in order.
+  `sa-cicd-deploy`: 9 records at 1.0 and 1 at 0.0. File mode 0600. With the
+  path set to a directory the CLI exited 1 and printed no findings.
+- The logrotate snippet was run by hand as an unprivileged user with forced
+  rotations between CLI runs.
+- Behavior against `fa84eb5`: `ciem-engine run --all --json` on both
+  clouds, the old commit in a scratch git worktree with its own environment
+  (`identity-fixtures` from its pinned URL, same `pandas`, `pyarrow`,
+  `numpy` and `prometheus_client` versions) and this tree in the existing
+  one. Output byte-for-byte identical (31 AWS and 74 GCP findings).
+- `README.md` and `docs/ARCHITECTURE.md` state that a missing record means
+  "not evaluated", not "checked and clean". On the fixture data, 19 of 37
+  AWS identities holding an admin-level grant have no record because they
+  hold no narrow grant.
+
+### Open items
+
+- The name of `test_shadowed_grant_is_a_distinct_finding_type_not_scored_like_unused`
+  (and its comment) and one comment in `tests/test_mig_correlation.py`
+  still state the superseded rule. Their assertions concern hand-built or
+  adapter-only findings and remain true.
+- A shadowed finding returned by `run_pipeline()` and passed to
+  `correlate_with_mig_findings()` gets `combined_confidence` 1.0, since the
+  boost is capped. Correlation tests cover shadowed findings only as the
+  adapter returns them. Whether the boost should apply to a broad-grant
+  removal confidence has not been decided.
+- `unused_service_account_key` still names findings for permissions in use;
+  documented, not changed.
+- Log rotation is untested under the system logrotate service and SELinux.
+- `cli.py` has no `__main__` guard, so `python -m ciem_engine.cli` exits 0
+  without doing anything; the `ciem-engine` console script works.
+
+### Explicitly not touched
+
+Detection, simulation and scoring logic, `cli.py`, `models.py`,
+`metrics.py`, `pyproject.toml`, MIG correlation behavior, and
+`zero-trust-mcp` (read only).
+
 ## Pin identity-fixtures; real-bridge tests follow its BRIDGE005 re-point (2026-10-31)
 
 A fresh install ran the suite as 71 passed, 2 failed, both in

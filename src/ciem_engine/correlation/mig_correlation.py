@@ -149,14 +149,16 @@ class CorrelatedFinding:
     mcig_governance_findings via the shared Athena join, not duplicated
     here."""
     combined_confidence: float | None
-    """Higher than ciem_finding's standalone confidence when it has one
-    -- the correlation itself is signal. None when ciem_finding.confidence
-    is None (e.g. a SHADOWED_GRANT finding, never scored on the 0-1 scale
-    by design -- see FindingType.SHADOWED_GRANT) rather than a fabricated
-    number. The original stub declared this field as plain float; fixed
-    while implementing, since a shadowed_grant correlation would
-    otherwise have forced a made-up confidence onto a finding type that
-    deliberately doesn't have one."""
+    """ciem_finding's confidence plus COMBINED_CONFIDENCE_BOOST, capped
+    at 1.0 -- the correlation itself is signal. None when
+    ciem_finding.confidence is None, rather than a fabricated number.
+    The original stub declared this field as plain float.
+
+    The reason once given here, that a SHADOWED_GRANT finding is never
+    scored, is superseded. One straight from shadowed_grant_to_finding()
+    still has None, but one returned by run_pipeline() carries the
+    confidence in removing its broad grant, so it is boosted like any
+    other (at 1.0 the cap leaves it unchanged)."""
     match_quality: str | None = None
     """The identity bridge's own 'exact'/'approximate' label for the
     translation that produced this correlation (see this module's

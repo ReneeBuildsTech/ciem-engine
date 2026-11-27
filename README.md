@@ -23,6 +23,7 @@ Over-permissioned cloud access rarely comes from one bad policy. It comes from t
 - **MIG correlation**: the join logic is real and tested through `identity-fixtures`' real identity bridge. The MIG findings in those tests are synthetic.
 - **Pipeline and CLI**: `run_pipeline()` is the orchestrator; `ciem-engine run --cloud aws|gcp`, with `--all` or `--identities`, is a thin wrapper around it.
 - **Observability**: four Prometheus metrics with a best-effort Pushgateway push, following the pattern of MIG's own `metrics.py`. A run records three of the four (see Known Limitations).
+- **Per-decision audit log**: every finding a run returns is also written to a local JSON Lines file, between run start and end records. A run that cannot write it returns nothing (see [Audit log](#audit-log)).
 
 ---
 
@@ -34,9 +35,9 @@ There's no standalone threat model document for ciem-engine. This section is dra
 
 **What the finding types address:**
 - A permission the activity data suggests is rarely or never used, the normal least-privilege tightening case: `unused_permission_candidate`. Simulation and scoring handle it per candidate; the pipeline does not surface it on its own yet.
-- A permission already fully covered by a broader grant elsewhere on the same identity: `shadowed_grant`. It is flagged as its own category rather than scored like an unused-permission candidate, because the fix is different (see `docs/ARCHITECTURE.md`). The type is modeled on a real `platform-admins` / `AdministratorAccess` finding in MIG.
+- A permission already fully covered by a broader grant elsewhere on the same identity: `shadowed_grant`. It is flagged as its own category, because the fix is different (see `docs/ARCHITECTURE.md`). Its confidence is confidence in removing the broad grant it names, not in whether the narrow permission is used. The type is modeled on a real `platform-admins` / `AdministratorAccess` finding in MIG.
 - GCP's name for the same relationship, a narrow project or folder binding fully covered by a broader folder or organization binding on the same identity: `shadowed_binding`
-- GCP service-account key hygiene, a permission granted to a service account that real GCP activity shows zero or rare use of: `unused_service_account_key`. It applies to service accounts only, not to a human's narrow permissions.
+- GCP service-account key hygiene, a permission granted to a service account that real GCP activity shows zero or rare use of: `unused_service_account_key`. It applies to service accounts only, not to a human's narrow permissions. The name does not mean a given result is unused: a run emits this type for every permission the account's role grants, and the ones in use come back with `verified_safe` false.
 
 **Detection boundary:** AWS and GCP, on fixture data. Simulation is limited to what that data can verify, and scoring is heuristic-only. Does not cover: live accounts, Azure/Entra ID, a trained scoring model, or an MCP interface (deferred to v2, see `docs/ARCHITECTURE.md`).
 
@@ -71,12 +72,13 @@ There's no standalone threat model document for ciem-engine. This section is dra
 │                                                                      │
 │  4 MIG correlation: separate module, not called by run_pipeline()    │
 │  5 metrics: Prometheus, best-effort push (a run records three)       │
+│  audit log: one JSON line per returned finding                       │
 │                                                                      │
 │  run_pipeline()  ◄── ciem-engine run --cloud aws|gcp --all [--json]  │
 └──────────────────────────────────────────────────────────────────────┘
 ```
 
-The five numbered stages are the "5 non-negotiables" in `docs/ARCHITECTURE.md`: effective permissions as a prerequisite, safe-simulation, hybrid (not blended) confidence scoring, compounding with MIG's findings, and observability parity from the start. `run_pipeline()` covers ingestion, effective permissions, detection, simulation and scoring, and records the metrics. MIG correlation is a separate module that the pipeline and the CLI do not call.
+The five numbered stages are the "5 non-negotiables" in `docs/ARCHITECTURE.md`: effective permissions as a prerequisite, safe-simulation, hybrid (not blended) confidence scoring, compounding with MIG's findings, and observability parity from the start. `run_pipeline()` covers ingestion, effective permissions, detection, simulation and scoring, records the metrics and writes the audit log. MIG correlation is a separate module that the pipeline and the CLI do not call.
 
 ---
 
@@ -90,8 +92,8 @@ The five numbered stages are the "5 non-negotiables" in `docs/ARCHITECTURE.md`: 
 - **Safe-simulation** (`simulation/`) — `simulate_tightened_policy` (AWS) and `simulate_gcp_tightened_binding` (GCP) test the effect of tightening a policy or binding.
 - **Scoring** (`scoring/`) — `heuristic.py` and `gcp_heuristic.py` are the explainable half. `model.py` is the Canvas-model half: `score_with_model` raises `NotImplementedError` on purpose.
 - **MIG correlation** (`correlation/mig_correlation.py`) — `correlate_with_mig_findings`, `resolve_nhi_identity` and converters to the shared-lake record shape. The identity bridge it is tested through comes from `identity-fixtures`.
-- **Pipeline and CLI** (`pipeline.py`, `cli.py`) — `run_pipeline(cloud, identity_ids)` runs ingestion, effective permissions, detection, simulation and heuristic scoring for the identities it is given and returns `Finding` objects. For AWS, and for GCP humans, each shadowed finding is simulated and scored by removing the broad grant (AWS) or broad binding (GCP) it names, using a `"*"` removal candidate. For GCP service accounts, every permission the account's own role grants is checked and labeled `unused_service_account_key`. It records each recommendation and each real simulation as a metric and calls `push_metrics` once per run, under a job name per cloud (`ciem_engine_aws`, `ciem_engine_gcp`); the push is a no-op when `CIEM_PUSHGATEWAY_URL` is unset. `ciem-engine run` wraps it and nothing else: `--cloud aws|gcp` is required, then either `--identities` (comma-separated `employee_id` values for humans, `sa_id` values for GCP service accounts) or `--all`, with an optional `--json`.
-- **Observability** (`observability/metrics.py`) — `RECOMMENDATIONS_GENERATED` (counter), `RECOMMENDATION_CONFIDENCE` (histogram), `SIMULATION_OUTCOMES` (counter) and `SCORING_DISAGREEMENTS` (counter), recorded through `record_recommendation`, `record_simulation` and `record_scoring_disagreement`, plus `push_metrics` for the best-effort Pushgateway push. The pipeline calls the first two; nothing calls `record_scoring_disagreement` yet, because the model half of scoring is not trained.
+- **Pipeline and CLI** (`pipeline.py`, `cli.py`) — `run_pipeline(cloud, identity_ids)` runs ingestion, effective permissions, detection, simulation and heuristic scoring for the identities it is given and returns `Finding` objects. For AWS, and for GCP humans, each shadowed finding is simulated and scored by removing the broad grant (AWS) or broad binding (GCP) it names, using a `"*"` removal candidate. For GCP service accounts, every permission the account's own role grants is checked and labeled `unused_service_account_key`. It records each recommendation and each real simulation as a metric and calls `push_metrics` once per run, under a job name per cloud (`ciem_engine_aws`, `ciem_engine_gcp`); the push is a no-op when `CIEM_PUSHGATEWAY_URL` is unset. It also writes the audit log, and raises `AuditWriteError`, returning nothing, if it cannot. `ciem-engine run` wraps it and nothing else: `--cloud aws|gcp` is required, then either `--identities` (comma-separated `employee_id` values for humans, `sa_id` values for GCP service accounts) or `--all`, with an optional `--json`.
+- **Observability** (`observability/metrics.py`) — `RECOMMENDATIONS_GENERATED` (counter), `RECOMMENDATION_CONFIDENCE` (histogram), `SIMULATION_OUTCOMES` (counter) and `SCORING_DISAGREEMENTS` (counter), recorded through `record_recommendation`, `record_simulation` and `record_scoring_disagreement`, plus `push_metrics` for the best-effort Pushgateway push. The pipeline calls the first two; nothing calls `record_scoring_disagreement` yet, because the model half of scoring is not trained. `observability/audit.py` is the per-decision audit log.
 - **Demo** (`scripts/ingest_demo.py`) — proves the dependency on `identity-fixtures` by printing real counts pulled through `ciem_engine.ingestion`.
 - **Canvas auto-shutdown** (`infra/canvas-auto-shutdown/`) — a cost guardrail for the SageMaker Canvas work: a CloudWatch alarm on time since last activity, an EventBridge rule and a Lambda that deletes the Canvas app after 30 idle minutes. `deploy.sh` takes a SageMaker domain and a user profile, and its own README records the 2026-09-06 deployment. The engine does not need it to run.
 
@@ -107,7 +109,7 @@ The five numbered stages are the "5 non-negotiables" in `docs/ARCHITECTURE.md`: 
 | Observability | `prometheus_client`, Pushgateway | metrics pushed best-effort, so a metrics outage cannot fail a run |
 | CLI | `argparse` | `ciem-engine run`, a thin wrapper over `run_pipeline()` |
 | Scoring | explainable heuristic; Amazon SageMaker Canvas model half (structure only) | a model was investigated and deliberately not trained (see Known Limitations) |
-| Tests | pytest, pytest-cov | 73 tests in 11 files |
+| Tests | pytest, pytest-cov | 106 tests in 12 files |
 | Packaging | setuptools | `pip install -e ".[dev]"` |
 
 ---
@@ -121,10 +123,11 @@ There's no formal compliance-framework mapping for ciem-engine. These are the co
 | Effective permissions before any recommendation | Every recommendation starts from the union of all attached policies and group memberships, never a single policy | `effective_permissions/compute.py`, `gcp_compute.py` |
 | Safe-simulation of tightening | Removing a candidate permission is simulated, scoped to what the data can verify | `simulation/simulate.py`, `gcp_simulate.py` |
 | Hybrid, not blended, scoring | The explainable heuristic is always present and the model half is kept separate. A disagreement between the two is meant to be surfaced for human review, not resolved automatically; a metric exists for it, and nothing emits it until the model half is trained | `scoring/heuristic.py`, `model.py`, `observability/metrics.py` |
-| Shadowed access kept as its own category | A shadowed grant or binding is never scored like an ordinary unused permission | `findings/shadowed.py`, `gcp_shadowed.py` |
+| Shadowed access kept as its own category | A shadowed grant or binding is its own finding type; its confidence is for removing the broad grant, not for whether the narrow permission is used | `findings/shadowed.py`, `gcp_shadowed.py` |
 | No live-account access | Ingestion reads packaged fixture data; the pipeline makes no AWS or GCP calls | `ingestion/fixtures_source.py` |
 | Pinned dependency | The private `identity-fixtures` dependency is pinned to one commit | `pyproject.toml` |
 | Observability parity | Four Prometheus metrics defined from the start; a run records three of them | `observability/metrics.py` |
+| Per-decision audit trail | One record per returned finding, file created 0600, no names or activity events; a run that cannot be recorded returns nothing | `observability/audit.py` |
 
 ---
 
@@ -140,7 +143,8 @@ I'd rather list what isn't proven than let a passing test count imply it is.
 - **Simulation is scoped to what the fixture data can verify.** It does not claim to prove a change is safe in a live account. Where a candidate can't be verified, `verified_safe` and `confidence` stay unset rather than guessed.
 - **A run checks bounded candidates, not everything.** It does not scan every narrow grant for `unused_permission_candidate`: which candidates are worth surfacing for an arbitrary identity isn't built yet. The per-candidate simulation and scoring functions exist and are tested; the pipeline simulates the broad grant behind each shadowed finding, and the permissions of each GCP service account's own role.
 - **The data is private for now.** `identity-fixtures` is a private repository, so install, the ingestion demo and the test suite need read access to it, and the figures quoted here (about 75k activity events, 18 planted `shadow_permission` cases) can't be reproduced without it. It is planned to be released separately; until then, outsiders cannot install a fresh clone. See [Private dependency](#private-dependency).
-- **Test results are dated.** The last full run (2026-11-12) was `73 passed`.
+- **The audit log is a plain local file.** It is opened append-only but is not tamper-evident. Rotation and retention are external, and the documented logrotate snippet is untested under the system logrotate service and SELinux.
+- **Test results are dated.** The last full run (2026-11-26) was `106 passed`.
 - **This repo ships metrics, not dashboards.** No dashboard or alerting rules are tracked here.
 - **No MCP interface yet.** It is deferred to v2 (`docs/ARCHITECTURE.md`).
 - **AWS and GCP only.** Azure/Entra ID is not modeled.
@@ -178,6 +182,18 @@ ciem-engine run --cloud gcp --all --json     # JSON instead of text
 ciem-engine run --cloud gcp --identities IDS # IDS: comma-separated employee_id / sa_id values
 ```
 
+### Audit log
+
+Every run appends to a JSON Lines audit log:
+
+- `CIEM_AUDIT_LOG_PATH`, if set and non-empty
+- otherwise `$XDG_STATE_HOME/ciem-engine/audit.jsonl`
+- otherwise `~/.local/state/ciem-engine/audit.jsonl`
+
+The file is created with mode 0600. A run fails if it cannot write the log, including when the path is a symlink or the file is accessible to group or others. A record with `simulation_outcome` of `would_break` means "evaluated, not recommended for removal". The schema, the identity field per cloud and a logrotate snippet are in `docs/ARCHITECTURE.md`, "Per-decision audit log".
+
+**A missing record means "not evaluated", not "checked and clean".** Narrow grants the pipeline cannot verify (every AWS narrow grant, and every GCP human's) are never candidates and never get a record of their own. Shadowed findings are evaluated only through the broad grant: the record names the narrow grant but says nothing about whether it is used. For AWS identities and GCP humans, a broad grant with no narrow grant beneath it is not evaluated either.
+
 ### Private dependency
 
 `identity-fixtures` is a private repository. `pip install -e ".[dev]"` fetches it over its git URL, so the install only works with read access to that repository, and fails without it. The ingestion demo and the test suite import it too. The figures quoted in this README (~75k activity events, 18 planted `shadow_permission` cases) come from it and can't be reproduced without that access. `pyproject.toml` pins it to a specific commit so the tests are reproducible; bump the pin on purpose when identity-fixtures changes.
@@ -189,7 +205,7 @@ It is private for now while its data goes through a pre-release review, and is p
 ## Verification
 
 ```bash
-# Full test suite: 73 tests (needs the private dependency above)
+# Full test suite: 106 tests (needs the private dependency above)
 source venv/bin/activate && pytest tests/ -q
 
 # Count the tests without running them
@@ -199,7 +215,7 @@ pytest --collect-only -q | tail -n 1
 python scripts/ingest_demo.py
 ```
 
-Last full run (2026-11-12): `73 passed`.
+Last full run (2026-11-26): `106 passed`.
 
 ---
 
@@ -219,16 +235,17 @@ ciem-engine/
 │   ├── simulation/                  # simulate (AWS), gcp_simulate
 │   ├── scoring/                     # heuristic, gcp_heuristic, model (structure only)
 │   ├── correlation/                 # mig_correlation
-│   └── observability/               # metrics (Prometheus, best-effort push)
+│   └── observability/               # metrics (Prometheus, best-effort push), audit (JSON Lines)
 ├── scripts/
 │   └── ingest_demo.py               # Real counts through ciem_engine.ingestion
-├── tests/                           # 73 tests in 11 files: ingestion, effective permissions
+├── tests/                           # 106 tests in 12 files: ingestion, effective permissions
 │                                    # (AWS, GCP), simulation (AWS, GCP), scoring (AWS, GCP),
-│                                    # MIG correlation, real-bridge correlation, pipeline, CLI
+│                                    # MIG correlation, real-bridge correlation, pipeline, CLI,
+│                                    # audit log
 ├── infra/
 │   └── canvas-auto-shutdown/        # SageMaker Canvas idle auto-shutdown (deploy.sh, its own README)
 ├── docs/
-│   └── ARCHITECTURE.md              # Design: the 5 non-negotiables, CLI, what v0.1 proves
+│   └── ARCHITECTURE.md              # Design: the 5 non-negotiables, CLI, audit log, what v0.1 proves
 ├── BUILD_LOG.md                     # Chronological build history
 ├── CLAUDE.md                        # Project instructions and conventions
 ├── pyproject.toml                   # Packaging, dependencies, the identity-fixtures pin

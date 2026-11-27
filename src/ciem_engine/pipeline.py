@@ -63,6 +63,15 @@ deliberately left scoring/model.py a stub), so there is no real
 disagreement signal this pipeline could ever produce. The metric stays
 registered and ready, genuinely unexercised, not faked.
 
+## Audit log: one write site
+
+run_pipeline() writes a run_start record before ingestion, one decision
+record per returned Finding, and a run_end record (see
+observability/audit.py). The per-cloud functions return each Finding with
+the simulation and score behind it, because Finding itself keeps neither,
+and run_pipeline() alone writes them. A write failure raises
+AuditWriteError: no findings are returned and no metrics are pushed.
+
 ## Where this pushes, and the Prometheus/Grafana investigation behind it
 
 Confirmed (not assumed) by reading MIG's actual k8s manifests before
@@ -100,6 +109,7 @@ from ciem_engine.ingestion import (
     ingest_gcp_from_fixtures,
 )
 from ciem_engine.models import Cloud
+from ciem_engine.observability.audit import AuditRun, AuditWriteError, Decision
 from ciem_engine.observability.metrics import push_metrics, record_recommendation, record_simulation
 from ciem_engine.scoring import score_gcp_heuristic, score_heuristic
 from ciem_engine.simulation import simulate_gcp_tightened_binding, simulate_tightened_policy
@@ -107,14 +117,18 @@ from ciem_engine.simulation import simulate_gcp_tightened_binding, simulate_tigh
 __all__ = ["run_pipeline"]
 
 
-def _run_aws_pipeline(identity_ids: list[str]) -> list[Finding]:
+def _run_aws_pipeline(identity_ids: list[str]) -> tuple[list[Decision], int]:
+    """Returns the decisions and how many requested ids were skipped
+    because this cloud's dataset has no such identity."""
     dataset = ingest_from_fixtures()
     identities = build_identities(dataset.identities)
-    results: list[Finding] = []
+    decisions: list[Decision] = []
+    skipped = 0
 
     for identity_id in identity_ids:
         identity = identities.get(identity_id)
         if identity is None:
+            skipped += 1
             continue
 
         eps = compute_effective_permissions(identity, GROUP_POLICIES)
@@ -144,21 +158,31 @@ def _run_aws_pipeline(identity_ids: list[str]) -> list[Finding]:
                 finding.confidence = heuristic_score.confidence
 
             record_recommendation(finding.finding_type.value, finding.confidence)
-            results.append(finding)
+            decisions.append(
+                Decision(
+                    finding,
+                    sim_result,
+                    heuristic_score,
+                    narrow_grant_source=shadowed.narrow_grant_source,
+                    broad_grant_source=shadowed.broad_grant_source,
+                )
+            )
 
-    return results
+    return decisions, skipped
 
 
-def _run_gcp_pipeline(identity_ids: list[str]) -> list[Finding]:
+def _run_gcp_pipeline(identity_ids: list[str]) -> tuple[list[Decision], int]:
     gcp_dataset = ingest_gcp_from_fixtures()
     identities = build_gcp_identities(
         gcp_dataset.bindings, gcp_dataset.service_accounts, gcp_dataset.roster, gcp_dataset.role_catalog
     )
-    results: list[Finding] = []
+    decisions: list[Decision] = []
+    skipped = 0
 
     for identity_id in identity_ids:
         identity = identities.get(identity_id)
         if identity is None:
+            skipped += 1
             continue
 
         eps = compute_gcp_effective_permissions(identity, gcp_dataset.all_project_ids, gcp_dataset.hierarchy_parents)
@@ -187,7 +211,15 @@ def _run_gcp_pipeline(identity_ids: list[str]) -> list[Finding]:
                 finding.confidence = heuristic_score.confidence
 
             record_recommendation(finding.finding_type.value, finding.confidence)
-            results.append(finding)
+            decisions.append(
+                Decision(
+                    finding,
+                    sim_result,
+                    heuristic_score,
+                    narrow_grant_source=shadowed.narrow_grant_source,
+                    broad_grant_source=shadowed.broad_grant_source,
+                )
+            )
 
         if identity.principal_type != "service_account":
             continue
@@ -218,9 +250,9 @@ def _run_gcp_pipeline(identity_ids: list[str]) -> list[Finding]:
                 finding.confidence = heuristic_score.confidence
 
             record_recommendation(finding.finding_type.value, finding.confidence)
-            results.append(finding)
+            decisions.append(Decision(finding, sim_result, heuristic_score))
 
-    return results
+    return decisions, skipped
 
 
 def run_pipeline(cloud: Cloud, identity_ids: list[str]) -> list[Finding]:
@@ -231,13 +263,46 @@ def run_pipeline(cloud: Cloud, identity_ids: list[str]) -> list[Finding]:
     to Prometheus metrics (observability.metrics) and pushed to the
     shared Pushgateway once at the end of this call (best-effort, a
     no-op if CIEM_PUSHGATEWAY_URL is unset -- see this module's
-    docstring for why AWS and GCP runs push under distinct job names)."""
+    docstring for why AWS and GCP runs push under distinct job names).
+
+    Every call also appends to the audit log (observability.audit).
+    Unlike the metrics push, that is not best-effort: AuditWriteError
+    propagates and nothing is returned."""
     if cloud == Cloud.AWS:
-        results = _run_aws_pipeline(identity_ids)
+        run_cloud = _run_aws_pipeline
     elif cloud == Cloud.GCP:
-        results = _run_gcp_pipeline(identity_ids)
+        run_cloud = _run_gcp_pipeline
     else:
         raise ValueError(f"Unsupported cloud: {cloud!r}")
 
+    identity_ids = list(identity_ids)
+    requested = len(identity_ids)
+    audit = AuditRun(cloud.value)
+    audit.start(identities_requested=requested)
+    try:
+        decisions, skipped = run_cloud(identity_ids)
+        for decision in decisions:
+            audit.decision(decision)
+    except AuditWriteError:
+        raise
+    except Exception as exc:
+        try:
+            audit.end(
+                status="error",
+                error_type=type(exc).__name__,
+                identities_requested=requested,
+                identities_evaluated=None,
+                identities_skipped=None,
+            )
+        except AuditWriteError as audit_error:
+            exc.add_note(f"the audit run_end record could not be written either: {audit_error}")
+        raise
+    audit.end(
+        status="ok",
+        identities_requested=requested,
+        identities_evaluated=requested - skipped,
+        identities_skipped=skipped,
+    )
+
     push_metrics(job_name=f"ciem_engine_{cloud.value}")
-    return results
+    return [decision.finding for decision in decisions]

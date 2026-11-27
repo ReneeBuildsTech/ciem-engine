@@ -392,6 +392,11 @@ plain `float` -- since `SHADOWED_GRANT` findings are never confidence-scored
 by design, correlating one would have forced a fabricated number onto a
 finding type that deliberately doesn't have one. Changed to `float | None`,
 `None` exactly when the underlying ciem finding's confidence is `None`.
+(The "never confidence-scored" premise is superseded for pipeline
+results: a shadowed finding returned by `run_pipeline()` carries a
+confidence and is boosted like any other, so at 1.0 the cap leaves it
+unchanged. One straight from the adapter still has `None`. See "Why
+`shadowed_grant` is its own finding type" below.)
 The boost applied to a real, confidence-bearing finding
 (`COMBINED_CONFIDENCE_BOOST = 0.25`) is a documented, deliberately simple
 placeholder, not empirically tuned -- there is no real correlated data to
@@ -523,6 +528,9 @@ isn't a detection result.
 `identity-fixtures` to commit `0e8f170`.
 
 ### 5. Observability parity from the start
+
+The metrics below are aggregates. The record of each individual
+recommendation is separate: see "Per-decision audit log".
 
 `ciem_engine/observability/metrics.py` -- registered since v0.1. Four
 metrics: `ciem_recommendations_generated_total`,
@@ -665,6 +673,196 @@ a real requirement, not just tidiness. `tests/test_cli.py` exercises the
 real argv/stdout surface against real identity-fixtures data (no
 mocking): `python -m pytest tests/test_cli.py -q` -> `5 passed`.
 
+## Per-decision audit log
+
+`ciem_engine/observability/audit.py`. One record for each recommendation a
+run returns. `run_pipeline()` is the only writer, so the CLI and any
+future MCP layer write the same records by construction. The per-cloud
+functions hand it each `Finding` with the simulation and score behind it,
+because `Finding` keeps neither.
+
+### Destination
+
+- `CIEM_AUDIT_LOG_PATH` if set and non-empty; otherwise
+  `$XDG_STATE_HOME/ciem-engine/audit.jsonl` (a relative `XDG_STATE_HOME`
+  is ignored); otherwise `~/.local/state/ciem-engine/audit.jsonl`.
+- JSON Lines, UTF-8. Missing directories are created 0700 and the file
+  0600. The file is opened for append and reopened for every record, under
+  an exclusive `flock`.
+- The writer refuses a symlink at the final path component, anything that
+  is not a regular file, and a file with any group or other permission
+  bit. It does not change an existing file's mode.
+- If the file does not end in a newline (an earlier write was cut short),
+  the next record starts on a new line. Readers should skip a line that
+  does not parse.
+- `fsync` runs once, with `run_end`.
+- There is no switch to turn the log off.
+
+### Records (schema version 1)
+
+Every record has `schema_version`, `record_type`, `run_id`, `timestamp`
+(UTC, ISO 8601) and `cloud`.
+
+| `record_type` | Additional fields |
+|---|---|
+| `run_start` | `identities_requested` |
+| `decision` | `identity_id`, `finding_type`, `permission`, `evaluated_permission`, `narrow_grant_source`, `broad_grant_source`, `simulation_outcome`, `would_break_observed_usage`, `confidence`, `simulation_verifiable`, `scoring_verifiable`, `verified_safe` |
+| `run_end` | `status` (`ok` or `error`), `error_type` (exception class name or null), `identities_requested`, `identities_evaluated`, `identities_skipped`, `decision_count`, `counts_by_finding_type`, `null_confidence_count` |
+
+`identities_skipped` counts requested ids with no identity in that cloud's
+dataset (257 of 500 for `--all` on AWS, which enumerates the whole roster).
+A repeated id is evaluated, and counted, each time.
+
+| What the log shows | Meaning |
+|---|---|
+| No `run_start` | No run |
+| `run_start`, `run_end` with `status: ok` and `decision_count: 0` | A run that produced no findings. Not a clean result, see "A missing record means not evaluated" |
+| `run_end` with `status: error` | The pipeline raised; nothing was returned, and the evaluated and skipped counts are null |
+| `run_start` with no `run_end` | Interrupted, or the log could not be written; nothing was returned |
+
+One synthetic example, with a placeholder identity:
+
+```json
+{"schema_version": 1, "record_type": "decision", "run_id": "<32 hex>", "timestamp": "<UTC>", "cloud": "aws",
+ "identity_id": "EMP####", "finding_type": "shadowed_grant",
+ "permission": "EngineeringS3ReadWrite", "evaluated_permission": "*",
+ "narrow_grant_source": "EngineeringS3ReadWrite", "broad_grant_source": "AdministratorAccess",
+ "simulation_outcome": "safe", "would_break_observed_usage": false, "confidence": 1.0,
+ "simulation_verifiable": true, "scoring_verifiable": true, "verified_safe": true}
+```
+
+### Reading a decision record
+
+- **A decision record is not by itself a recommendation to remove
+  anything.** A `would_break` record means "evaluated, not recommended for
+  removal".
+- **`finding_type` names do not imply the permission is unused.**
+  `unused_service_account_key` is emitted for every permission a service
+  account's role grants, including ones it uses (7 of 59 on the fixture
+  data).
+- The evaluation fields (`simulation_outcome`,
+  `would_break_observed_usage`, `confidence`, both `*_verifiable` flags)
+  describe `evaluated_permission`. For a shadowed finding that is `"*"`,
+  removal of the broad grant: **`confidence` is confidence in removing the
+  broad grant, not in whether the narrow `permission` is used.**
+- `simulation_outcome` restates the simulation: `safe`, `would_break` or
+  `unverifiable`. `safe` means no observed usage in the data checked, not
+  proof of safety. `unverifiable` is no verdict.
+- Null stays null. An unverifiable candidate has null `confidence` and
+  null `would_break_observed_usage`, never 0 or false.
+- `verified_safe: false` means "not verified safe", not "proven unsafe".
+- `narrow_grant_source` and `broad_grant_source` are null for
+  service-account records.
+- `correlation_basis` does not appear: `run_pipeline()` does no
+  correlation. It is omitted, not null, the same convention as
+  `to_shared_lake_record()`.
+
+**Never written:** rationale text, heuristic signals, activity events,
+display names, IAM usernames, requested ids that matched no identity,
+exception messages, ground truth.
+
+### A missing record means not evaluated
+
+**A missing record means "not evaluated", not "checked and clean".**
+
+- Narrow grants the pipeline cannot verify (every AWS narrow grant, and
+  every GCP human's) are never candidates and never get a decision record
+  of their own.
+- Shadowed findings are evaluated only through the broad grant (`"*"`).
+  The record names the narrow grant (`permission`,
+  `narrow_grant_source`), but its use is not simulated or scored, so the
+  record says nothing about whether it is needed.
+- For AWS identities and GCP humans, a broad grant with no narrow grant
+  beneath it produces no finding, so it is not evaluated either. On the
+  fixture data, 19 of the 37 AWS identities holding an admin-level grant
+  have no record, all of them because they hold no narrow grant.
+- A run that failed or was interrupted, and lines removed by rotation,
+  say nothing either way.
+
+### `identity_id` per cloud
+
+| Cloud and principal | `identity_id` |
+|---|---|
+| AWS human | `identity-fixtures` `employee_id` (`EMP####`). Not the IAM username, an ARN or a name |
+| GCP human | The same `employee_id` (the binding's `principal_ref`). Not a Google account email |
+| GCP service account | The full address, `<name>@<project-id>.iam.gserviceaccount.com` |
+
+A service-account address contains a project ID. In `identity-fixtures`
+these are synthetic; with a live source the log would hold real project IDs
+and need handling as sensitive.
+
+### No count of unverifiable candidates
+
+`run_end` has no count of candidates that were evaluated and then dropped
+as unverifiable, because the pipeline never does that: every candidate it
+evaluates becomes a finding. Narrow grants the data cannot verify are
+never built as candidates. In `_run_aws_pipeline` and `_run_gcp_pipeline`,
+shadowed findings get only the `"*"` candidate, and per-permission
+candidates exist only for GCP service accounts, which are verifiable.
+Counting the rest would be new detection logic. As a result, no run on the
+current pipeline produces a null `confidence`; the null path is tested by
+giving the record writer real unverifiable narrow-grant results, and by one
+synthetic pipeline test.
+
+### When the log cannot be written
+
+The run fails. `run_pipeline()` raises `AuditWriteError`, returns no
+findings and pushes no metrics, and the CLI exits nonzero.
+
+- `run_start` is written before ingestion, so an unusable path fails before
+  anything is computed.
+- If a write fails partway, earlier lines remain and there is no `run_end`.
+- If the final `fsync` fails, the run raises although the `run_end` line
+  may already be in the file.
+- If the pipeline itself raises, a `run_end` with `status: error` is
+  attempted and the original exception propagates.
+- Metrics counters are incremented in process during evaluation. A CLI run
+  that fails never pushes them; a long-running process would include them
+  in its next successful push.
+
+The tradeoff: a full disk or a bad path blocks every run. Continuing
+instead would hand out recommendations with no record of them. The engine
+changes nothing in any cloud, so rerunning is cheap.
+
+### Rotation
+
+External only; nothing rotates in process. Because the file is reopened for
+every record, rename-and-create rotation needs no signal or
+`copytruncate`; a run that spans a rotation is split across two files and
+joined by `run_id`. A logrotate starting point:
+
+```
+/home/<user>/.local/state/ciem-engine/audit.jsonl {
+    su <user> <group>
+    size 10M
+    rotate 5
+    compress
+    delaycompress
+    missingok
+    notifempty
+    create 0600 <user> <group>
+}
+```
+
+`create 0600` matters: the writer refuses a file that group or others can
+access. `rotate 5` discards older records, so set retention deliberately.
+Tested on 2026-11-26 with logrotate 3.22.0 run by hand as an unprivileged
+user (forced rotations between real CLI runs). **Not tested** under the
+system logrotate service or its SELinux confinement.
+
+### Relation to zero-trust-mcp's audit log
+
+Shared: JSON Lines, a UTC ISO 8601 `timestamp`, a `*_AUDIT_LOG_PATH`
+variable, reopening the file per write, and external rotation. Different on
+purpose: these records are recommendations, not enforced access decisions,
+so its `allowed`/`denied` vocabulary is not reused; records are grouped
+into runs; there is no free-text field; there is a `schema_version`; the
+writer sets 0600 itself; the default path is the user state directory, since
+a CLI runs from anywhere; and a write failure is an explicit error that
+withholds results.
+
+`tests/test_audit.py` is the proof.
+
 ## MCP (v2, deferred)
 
 **Correction found during this session's grounding**: the CLI/dashboard
@@ -682,8 +880,9 @@ apart in what they consider a real finding. `cli.py`'s `main()` is built
 to already satisfy this -- it does argument parsing and output
 formatting only, calling `pipeline.run_pipeline()` directly with no
 intermediate reimplementation. An MCP tool wrapping the same
-`run_pipeline()` call (or the finer-grained functions it composes) would
-share that guarantee by construction, not by convention. Not built this
+`run_pipeline()` call would share that guarantee by construction, not by
+convention, and would write the same audit log. Composing the
+finer-grained functions instead would bypass that log. Not built this
 session -- still v2, explicitly out of scope per this session's task.
 
 ## Why `shadowed_grant` is its own finding type, not a scored variant
@@ -698,6 +897,16 @@ would be misleading (it would score as "definitely keep," which is true
 but beside the point -- the actual finding is the broad grant, not this
 permission's usage). `Finding.confidence` is `None` for this type by
 design.
+
+**Superseded in part (decision confirmed by the owner, 2026-11-26).**
+`run_pipeline()` deliberately puts a confidence on shadowed findings, so
+that the "address the broad grant" recommendation has an evidence-backed
+number. **That number is confidence in removing the broad grant, not in
+whether the narrow permission is used.** It comes from simulating and
+scoring a `"*"` removal candidate. The paragraph above still explains why
+the narrow permission is not scored; its last sentence now describes only
+what `shadowed_grant_to_finding()` returns before the pipeline scores it.
+`FindingType.SHADOWED_BINDING` works the same way.
 
 Two representations exist side by side on purpose: `FindingType.SHADOWED_GRANT`
 on the generic `Finding` dataclass (for whenever a future reporting layer

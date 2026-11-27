@@ -4,7 +4,10 @@ scored unused-permission candidate: when a narrow grant's actions are
 already fully covered by an admin-level grant elsewhere on the same
 identity, the correct recommendation is "address the broad grant," not
 "trim this narrow one" -- removing the narrow grant would not change the
-identity's real effective access at all. See ShadowedGrantFinding in
+identity's real effective access at all. A run_pipeline() result does
+carry a confidence, for removing the broad grant, not for whether the
+narrow permission is used (this supersedes any "not scored" reading).
+See ShadowedGrantFinding in
 ciem_engine.models and FindingType.SHADOWED_GRANT in findings/types.py
 for the two representations of this same idea (this module produces the
 detailed dataclass; a scoring/reporting layer can later fold a summary
