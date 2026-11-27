@@ -6,6 +6,10 @@ findings, etc." -- that's exactly what `run` below does, now that
 pipeline.py's run_pipeline() exists to wrap (see BUILD_LOG.md, "Pipeline
 Orchestrator + Real Observability").
 
+`eval` wraps the evaluation harness the same way: it passes the `--all`
+population for both clouds and writes the report. It exits 0 whatever the
+scores are, and nonzero when the harness cannot trust its own inputs.
+
 ## Deliberately thin, on purpose
 
 No detection/scoring/simulation logic lives here -- every real decision
@@ -33,6 +37,7 @@ accounts both) -- reading real data, not a hardcoded or synthetic list.
 import argparse
 import json
 import sys
+from pathlib import Path
 
 from ciem_engine.findings import Finding
 from ciem_engine.ingestion import ingest_from_fixtures, ingest_gcp_from_fixtures
@@ -94,7 +99,32 @@ def build_parser() -> argparse.ArgumentParser:
     )
     run_parser.add_argument("--json", action="store_true", help="Print findings as JSON instead of human-readable text.")
 
+    eval_parser = subparsers.add_parser(
+        "eval",
+        help="Run both clouds roster-wide, then score detection against identity-fixtures' labels (synthetic data).",
+    )
+    eval_parser.add_argument(
+        "--out-dir",
+        required=True,
+        type=Path,
+        help="Directory for eval_report.json and eval_report.md. Created if missing; existing reports are overwritten.",
+    )
+
     return parser
+
+
+def _run_eval(out_dir: Path) -> None:
+    # Imported here so that `run` never loads the evaluation package.
+    from ciem_engine.evaluation import EvalIntegrityError, run_evaluation, write_reports
+
+    population = {cloud: _all_identity_ids(cloud) for cloud in (Cloud.AWS, Cloud.GCP)}
+    try:
+        report = run_evaluation(population)
+    except EvalIntegrityError as exc:
+        print(f"ciem-engine eval: integrity failure, no report written: {exc}", file=sys.stderr)
+        raise SystemExit(1) from exc
+    for path in write_reports(report, out_dir):
+        print(path)
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -111,3 +141,10 @@ def main(argv: list[str] | None = None) -> None:
             print(json.dumps([_finding_to_dict(f) for f in findings], indent=2))
         else:
             _print_human_readable(findings)
+
+    elif args.command == "eval":
+        _run_eval(args.out_dir)
+
+
+if __name__ == "__main__":
+    main()

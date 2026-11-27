@@ -77,11 +77,14 @@ class IngestedDataset:
 
 
 def ingest_from_fixtures() -> IngestedDataset:
-    """Loads the full identity-fixtures dataset. This is the only place
-    in the codebase that should import from identity_fixtures directly --
-    everything downstream (effective_permissions, scoring, etc.) consumes
-    an IngestedDataset, not the fixtures package, so swapping in a real
-    live-AWS source later doesn't require touching those modules."""
+    """Loads the full identity-fixtures dataset. This module is the only
+    place the detection path imports from identity_fixtures -- everything
+    downstream (effective_permissions, scoring, etc.) consumes an
+    IngestedDataset, not the fixtures package, so swapping in a real
+    live-AWS source later doesn't require touching those modules. The one
+    other importer in the ciem_engine package is the evaluation harness's
+    label boundary, evaluation/ground_truth.py, which the detection path
+    never imports."""
     return IngestedDataset(
         identities=load_roster(),
         identity_map=load_identity_map(),

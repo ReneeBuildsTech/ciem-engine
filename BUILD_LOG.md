@@ -1,5 +1,168 @@
 # Build Log -- ciem-engine
 
+## Evaluation harness (2026-11-26)
+
+Closes the evaluation-harness scoping commitment of 2026-09-10, as v1 scope:
+`ciem-engine eval` measures detection against `identity-fixtures`' labels,
+on synthetic fixtures generated for this project, not on real accounts. No
+detection, simulation or scoring logic changed.
+
+### Found before writing any code, checked against the code and data
+
+- Planted and in scope: `shadow_permission` 18, `gcp_shadowed_binding` 15,
+  `unused_service_account_key` 5.
+- Neither legit cohort has a label. Both are derived as broad-grant holders
+  that are not planted cases (6 AWS, 5 GCP).
+- Neither cohort gets a decision record. All 6 AWS legit admins are among
+  the 19 admin-level holders with no narrow grant; the 5 GCP legit-broad
+  principals hold no grant classed admin-level.
+- For shadowed types a candidate exists only after the detector fires.
+- "Evaluated" had two meanings: `identities_evaluated` (243 on AWS) counts
+  identities in the dataset, while 18 have a decision record.
+- Labels were already read outside the engine package, by
+  `scripts/ingest_demo.py` and six test files.
+
+### Owner decisions, 2026-11-26
+
+- Admin-level holders with no narrow grant are accepted as outside v1
+  pipeline scope and documented as "not evaluated". AWS: 19 of 37
+  admin-level holders have no narrow grant and are not evaluated. GCP: none
+  (all 15 admin-level holders have a narrow grant). This is a scope
+  decision, not a defect. Revisit with the module-level numbers below.
+- Separate decision: the 5 GCP legit-broad principals hold
+  `roles/iam.securityAdmin`, which the engine does not classify as
+  admin-level, so they are outside `gcp_shadowed_binding` scope by
+  classification. This is a scope decision, not a defect. Revisit with the
+  module-level numbers below. Those numbers are AWS only: none of the 5
+  holds a wildcard permission, so there is nothing to probe on GCP.
+- Scoring rules. Set before the harness was written: a shadowed type is
+  positive on at least one `safe`, `verified_safe` record of the matching
+  type, and one identity's records must agree (so "at least one" and "all"
+  coincide on every accepted input); precision is printed only when a clean
+  unit of that type has a decision record; the clean denominator is AWS
+  identities, GCP human principals or GCP service accounts by type; the
+  unused-key verdict requires every record safe, with "any record safe"
+  beside it as counts only; the module-level probe is in no rate. Accepted
+  before the first reviewed run: a positive on a clean unit outside the
+  eligible population is a false positive and is counted separately; no
+  lower bound is printed when precision is not measurable. One edge case
+  broke that last rule (no true or false positive, with an unlabeled
+  positive) and was fixed afterwards, with a test; it does not occur on
+  this data and the report bytes did not change. The definitions were
+  written with existing test outcomes already known, so they are not blind.
+
+### Results (identity-fixtures `0e8f170`)
+
+| | `shadow_permission` | `gcp_shadowed_binding` | `unused_service_account_key` |
+|---|---|---|---|
+| Planted / in dataset / decision record | 18 / 18 / 18 | 15 / 15 / 15 | 5 / 5 / 5 |
+| TP / FP / FN / unlabeled | 18 / 0 / 0 / 0 | 15 / 0 / 0 / 0 | 5 / 0 / 0 / 0 |
+| Clean with a decision record | 0 of 173 | 0 of 172 | 7 of 7 |
+| Precision | not measurable: 0 of 173 evaluated | not measurable: 0 of 172 evaluated | 5/5 |
+| Recall | 18/18 | 15/15 | 5/5 |
+
+- Coverage, requested / in dataset / decision record: AWS 500 / 243 / 18 (31
+  records); GCP 199 / 199 / 27 (74 records).
+- Legit cohorts: AWS 0 of 6 and GCP 0 of 5 with a decision record; both
+  false-positive rates not measurable.
+- "Any record safe" sensitivity: 12 positive, 5 TP, 7 FP. It moves
+  `sa-cicd-deploy`, `sa-data-etl`, `sa-infra-provisioner`,
+  `sa-monitoring-collector`, `sa-qa-test-runner`,
+  `sa-workload-identity-eng` and `sa-workload-identity-finance`. Each of
+  those 7 clean accounts has exactly 1 `would_break` record.
+- Module-level probe, not pipeline output: of the 6 legit admins, 4
+  `would_break` (confidence 0.0056 to 0.4222) and 2 safe at 1.0 (`EMP0435`,
+  `EMP0495`); of the 13 other admin-level holders, 12 safe at 1.0 and 1
+  `would_break`. 14 of 19 would pass the simulation gate.
+- Shadowed recall reflects agreement with the fixture generator. Design
+  inputs chosen with labels in view are listed in `README.md`, "What the
+  evaluation cannot show".
+
+### Known limit
+
+- The pipeline reads no key data, so `unused_service_account_key` findings
+  are driven by permission activity; the case-type name comes from the
+  fixture label. 2 of the 7 clean service accounts are keyless
+  (`sa-workload-identity-eng` and `sa-workload-identity-finance`) and
+  receive the same records.
+
+### Built
+
+- `evaluation/` (new): `harness.py`, `ground_truth.py` (the only label
+  reader in the `ciem_engine` package), `score.py` (pure), `report.py`.
+  Design: `docs/ARCHITECTURE.md`, "Evaluation".
+- `cli.py`: the `eval` subcommand and a `__main__` guard. `python -m
+  ciem_engine.cli` exiting 0 without doing anything, an open item in the
+  per-decision audit log entry below, is fixed by that guard: with no
+  arguments it prints usage and exits nonzero. Tested.
+- `ingestion/fixtures_source.py`: the `ingest_from_fixtures` docstring.
+- `README.md` and `docs/ARCHITECTURE.md`.
+
+### Verification (2026-11-26)
+
+- `183 passed` (106 earlier + 77 new) in a new virtual environment installed
+  from a copy of the tree, `identity-fixtures` from its pinned git URL
+  (`direct_url.json` commit `0e8f170`).
+- `tests/test_eval_score.py` checks the scorer against a synthetic fixture
+  worked out by hand.
+- Sixteen deliberate faults, applied to a scratch copy of an earlier state
+  of the new code, were each caught by the evaluation tests.
+- `eval` reports from that environment: SHA-256 begins `c7ac446b` (JSON) and
+  `b25d6900` (markdown). Before the report's shadowed-type definition was made
+  explicit the markdown began `a924e171`; that one line is the only
+  difference and the JSON is unchanged. Three runs of the earlier state gave
+  the same bytes, two through the console script and one through `python -m`.
+  The default state directory was not created and no temporary directory was
+  left.
+
+### Supersedes (the older entries are left as written)
+
+- Per-decision audit log entry, "AWS: 31 decision records (500 ids
+  requested, 243 evaluated, 257 skipped). GCP: 74 (199 / 199 / 0)": in the
+  three tiers, AWS is requested 500, in dataset 243, decision record 18 (31
+  records; 257 requested ids not in the dataset); GCP is requested 199, in
+  dataset 199, decision record 27 (74 records).
+- GCP human activity, in the 2026-09-16 entry "GCP Confidence-Scoring" and
+  in the `scoring/gcp_heuristic.py` docstring, naming `EMP0421`, `EMP0424`
+  and `EMP0495`: under the pinned dataset the GCP humans with activity are
+  `EMP0421`, `EMP0422` and `EMP0424` (3 of 187), read from the data. The
+  earlier list matched `identity-fixtures` as committed at that date
+  (`7696504`); its commit `0cde5c5` (2026-09-17) regenerated the activity.
+- Zero false positives on the legit cohorts (the 2026-09-15 entry "Real
+  Dataset Wired Into Effective-Permissions Tests" and the 2026-09-16 GCP
+  hierarchy entry and tests): held then and hold now. The exclusion is by
+  classification, not by a detector comparison. For GCP, the absence of
+  permission overlap is true but was not the mechanism. Corrected in
+  `docs/ARCHITECTURE.md`.
+- The 2026-09-15 entry records the `platform-admins` link as stated only in
+  the answer key's notes prose. The `identity-fixtures` generator source
+  also holds the pair (`IAM_GROUPS`), from its first commit.
+
+### Open items
+
+- Both scope decisions above, to be revisited with the module-level numbers.
+- Shadowed-type precision needs clean identities with an admin-level grant
+  and a narrow grant (AWS), and the GCP equivalent, in `identity-fixtures`,
+  then a new pin. Both cohort rates stay not measurable while no cohort
+  member gets a decision record.
+- The audit `run_end` field `identities_evaluated` means in dataset. The
+  name stays (schema version 1).
+- `scoring/gcp_heuristic.py`'s docstring still names the earlier three
+  humans.
+- The comment on the legit-broad test in
+  `tests/test_gcp_effective_permissions.py` speaks of a permission-coverage
+  check the detector does not have.
+- The module docstring of `ingestion/fixtures_source.py` still speaks of
+  test harnesses reading labels "eventually".
+- `scripts/ingest_demo.py` is unchanged; `eval` supersedes its ad-hoc label
+  check.
+- The other open items of the per-decision audit log entry stand.
+
+### Explicitly not touched
+
+Detection, simulation, scoring, `pipeline.py`, the audit log and metrics,
+`scripts/ingest_demo.py`, `pyproject.toml` and `identity-fixtures`.
+
 ## Per-decision audit log (2026-11-26)
 
 Closes the "structured per-decision audit log" scoping gap, as v1 scope.

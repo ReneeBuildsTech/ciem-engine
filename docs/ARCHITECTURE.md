@@ -32,10 +32,20 @@ individually-correct grant fully covered by a group's `AdministratorAccess`).
 **Acceptance target -- met, verified against the real dataset**: all 18
 `identity-fixtures` `shadow_permission` identities resolve to a
 shadowed-grant finding against their `AdministratorAccess`-equivalent
-group membership, and (checked across the entire ~243-identity
-AWS-eligible roster) nobody else does -- including the 6-person
-"legit admin" cohort, which exists specifically to catch an overly
-aggressive detector. See `ciem_engine/ingestion/aws_grants.py` for the
+group membership, and (checked across all 243 AWS identities in the
+dataset) nobody else does, the 6-person "legit admin" cohort included.
+
+**Superseded reading of that zero (2026-11-26).** Zero false positives on
+the cohort held when this was written (2026-09-15) and holds now. This
+paragraph described the cohort as existing to catch an overly aggressive
+detector; on this pipeline it does not test that. The exclusion is by
+classification, not by a detector comparison:
+`IAMAdminScopedPolicy` and `SecurityToolingPolicy` are classed admin-level
+by name, so a cohort member holds no narrow grant, the detector emits
+nothing for them and none gets a decision record. The cohort's
+false-positive rate is not measurable (see "Evaluation").
+
+See `ciem_engine/ingestion/aws_grants.py` for the
 roster->`Identity`/`Grant` adapter (identity-fixtures only names
 policies/groups, it never defines real IAM statement content, so two
 naming-based interpretation calls were made there rather than fabricating
@@ -74,14 +84,23 @@ the real data can't).
 `gcp_shadowed_binding` identities resolve to a shadowed-binding finding
 against their folder-level `roles/editor` grant, and nobody else does
 across every real GCP identity (human and service account); the 5-person
-"legit broad access" cohort (org-level `roles/iam.securityAdmin`, real
-enumerated permissions with no overlap with the narrow roles it
-coexists with) produces zero false positives.
+"legit broad access" cohort (org-level `roles/iam.securityAdmin`)
+produces zero false positives.
 `tests/test_gcp_effective_permissions.py` is the proof:
 `python -m pytest tests/test_gcp_effective_permissions.py -q` ->
 `5 passed`. (This GCP work landed in a prior session but its
 `BUILD_LOG.md`/`docs/ARCHITECTURE.md` entries were missed at the time --
 backfilled here rather than left undocumented.)
+
+**Superseded explanation (2026-11-26).** Zero false positives on that cohort
+held when this was written (2026-09-16) and holds now. The exclusion is by
+classification, not by a detector comparison:
+`roles/iam.securityAdmin` is not classed admin-level, and
+`detect_shadowed_bindings()` never compares one role's permissions with
+another's. This paragraph gave "real enumerated permissions with no overlap
+with the narrow roles it coexists with"; the absence of overlap is true,
+but it was not the mechanism. No cohort member gets a decision record, so
+the cohort's false-positive rate is not measurable (see "Evaluation").
 
 ### 2. Safe-simulation
 
@@ -661,8 +680,8 @@ suite alone.
 
 `ciem_engine/cli.py`'s `main()` -- real now, replacing the session-1
 placeholder (`print("... effective-permissions prerequisite layer only
-... See README.md.")`). One subcommand, `run` (`--cloud {aws,gcp}`,
-`--identities a,b,c` or `--all`, `--json`), doing argument parsing and
+... See README.md.")`). Two subcommands. `run` (`--cloud {aws,gcp}`,
+`--identities a,b,c` or `--all`, `--json`) does argument parsing and
 output formatting only -- every real decision already happened inside
 `run_pipeline()` and the modules it calls. `--all` enumerates every real
 identity_id the cloud's own ingested dataset actually has (AWS:
@@ -672,6 +691,11 @@ hardcoded list. See "MCP (v2, deferred)" below for why this thinness is
 a real requirement, not just tidiness. `tests/test_cli.py` exercises the
 real argv/stdout surface against real identity-fixtures data (no
 mocking): `python -m pytest tests/test_cli.py -q` -> `5 passed`.
+
+`eval` (`--out-dir`) passes the `--all` population of both clouds to the
+evaluation harness (see "Evaluation"). `python -m ciem_engine.cli` runs the
+same entry point as the `ciem-engine` script; with no arguments it prints
+usage and exits nonzero.
 
 ## Per-decision audit log
 
@@ -709,15 +733,26 @@ Every record has `schema_version`, `record_type`, `run_id`, `timestamp`
 | `decision` | `identity_id`, `finding_type`, `permission`, `evaluated_permission`, `narrow_grant_source`, `broad_grant_source`, `simulation_outcome`, `would_break_observed_usage`, `confidence`, `simulation_verifiable`, `scoring_verifiable`, `verified_safe` |
 | `run_end` | `status` (`ok` or `error`), `error_type` (exception class name or null), `identities_requested`, `identities_evaluated`, `identities_skipped`, `decision_count`, `counts_by_finding_type`, `null_confidence_count` |
 
-`identities_skipped` counts requested ids with no identity in that cloud's
+Coverage has three tiers, named this way here and in the evaluation
+reports:
+
+| Tier | Meaning |
+|---|---|
+| requested | ids passed to `run_pipeline()` |
+| in dataset | requested ids that have an identity in that cloud's dataset |
+| decision record | identities with at least one `decision` record |
+
+`identities_evaluated` is the **in dataset** count. The name is kept as
+schema version 1 defines it; it does not mean the identity has a decision
+record. `identities_skipped` counts requested ids that are not in the
 dataset (257 of 500 for `--all` on AWS, which enumerates the whole roster).
-A repeated id is evaluated, and counted, each time.
+A repeated id is processed, and counted, each time.
 
 | What the log shows | Meaning |
 |---|---|
 | No `run_start` | No run |
 | `run_start`, `run_end` with `status: ok` and `decision_count: 0` | A run that produced no findings. Not a clean result, see "A missing record means not evaluated" |
-| `run_end` with `status: error` | The pipeline raised; nothing was returned, and the evaluated and skipped counts are null |
+| `run_end` with `status: error` | The pipeline raised; nothing was returned, and `identities_evaluated` and `identities_skipped` are null |
 | `run_start` with no `run_end` | Interrupted, or the log could not be written; nothing was returned |
 
 One synthetic example, with a placeholder identity:
@@ -763,7 +798,8 @@ exception messages, ground truth.
 
 ### A missing record means not evaluated
 
-**A missing record means "not evaluated", not "checked and clean".**
+**A missing record means "not evaluated", not "checked and clean".** Here
+"evaluated" means the third tier, having a decision record.
 
 - Narrow grants the pipeline cannot verify (every AWS narrow grant, and
   every GCP human's) are never candidates and never get a decision record
@@ -863,6 +899,146 @@ withholds results.
 
 `tests/test_audit.py` is the proof.
 
+## Evaluation
+
+`ciem_engine/evaluation/`, run by `ciem-engine eval --out-dir DIR`. It runs
+both clouds roster-wide, scores the run against `identity-fixtures`' labels
+and writes `eval_report.json` and `eval_report.md`. It measures agreement
+with synthetic fixtures generated for this project. The results and their
+limits are in `README.md`, "Evaluation Results" and "What the evaluation
+cannot show".
+
+| Module | Role |
+|---|---|
+| `harness.py` | Runs detection, reads input-only facts and the module-level probe, then loads labels and assembles the report |
+| `ground_truth.py` | The label boundary; also hashes the data files |
+| `score.py` | Pure scoring over decision records, labels and population sets |
+| `report.py` | JSON and markdown rendering |
+
+### Label boundary
+
+- `ground_truth.py` is the only label reader in the `ciem_engine` package.
+  Only identity ids and case types leave it; the notes column, which can
+  carry usernames, is dropped.
+- No label is read at run time of detection: labels are loaded after both
+  clouds' runs have finished and the temporary audit log is gone.
+- No module outside `evaluation/` imports the package, except `cli.py`
+  inside the `eval` handler. Tests check this and the single reader by
+  parsing the source, and check the load order by running it.
+- Outside the package, `scripts/ingest_demo.py` prints label counts and
+  never calls the pipeline or a detection function, and tests build expected
+  sets from labels. `ciem-engine eval` supersedes the script's ad-hoc label
+  check.
+- Run time is not design time. Some design inputs were chosen with labels in
+  view; `README.md` lists them.
+
+### Isolation
+
+- For the run, `CIEM_AUDIT_LOG_PATH` points to a file in a new temporary
+  directory and `CIEM_PUSHGATEWAY_URL` is unset. Both are restored and the
+  directory removed, also on failure. The default state directory is not
+  resolved or created.
+- No network access and no metrics push.
+- The environment is process-wide, so do not call the harness concurrently
+  with other pipeline runs in one process.
+- The population is what `ciem-engine run --all` enumerates for each cloud.
+
+### Definitions
+
+- Coverage tiers are those under "Per-decision audit log". In a ratio's
+  status text, "evaluated" means decision record.
+- The unit is one identity per case type.
+- Positive recommendations are read from the run's audit records, which
+  carry `simulation_outcome`. A record existing is not enough.
+
+| Case type | Finding type | Positive when | Clean denominator |
+|---|---|---|---|
+| `shadow_permission` | `shadowed_grant` | **at least one** of the identity's records is `safe` and `verified_safe` | AWS identities in dataset |
+| `gcp_shadowed_binding` | `shadowed_binding` | the same | GCP human principals in dataset |
+| `unused_service_account_key` | `unused_service_account_key` | **every** record for the account is `safe` and `verified_safe` | GCP service accounts in dataset |
+
+- One identity's records of a shadowed type all evaluate removal of the
+  broad grant, so they must agree on `simulation_outcome`; a disagreement is
+  an integrity failure. On every accepted input "at least one safe" and "all
+  safe" are therefore the same.
+- The account-level verdict of the third type is derived by the harness.
+  "Any record safe" is printed beside it as counts only, naming every
+  account it would move.
+- Confidence is not thresholded.
+- TP: positive and labeled with the type. FN: labeled with the type and not
+  positive; every planted case stays in the recall denominator, split into
+  "no decision record" and "record, not positive". FP: positive and labeled
+  clean, including a unit outside the eligible population, which is also
+  counted separately.
+- Unlabeled: positive on an identity with a different case label, never TP
+  or FP. Permission-level service-account records are counted as unlabeled.
+- Precision is TP / (TP + FP). It is printed only when a clean unit of the
+  type has a decision record; otherwise "not measurable: 0 of N evaluated".
+  With no positive identity it is "not measurable: no positive identities".
+  A lower bound (unlabeled counted as FP) is a number only beside a measured
+  precision.
+- Legit cohorts have no label. AWS: `platform-admins` members that are not
+  planted cases (6). GCP: organization-level binding holders that are not
+  planted cases (5). The false-positive rate is positive over members with a
+  decision record; with none it is "not measurable", never 0%.
+- Out-of-scope case types are counted, not scored: `naming_drift`,
+  `stale_identity_map`, `orphaned_no_okta`, `unmapped_live_user` and
+  `orphaned_service_account`.
+
+### Known limit: no key data
+
+The pipeline reads no key data. The service-account table is loaded with its
+key date columns, and no step reads them. `unused_service_account_key`
+findings are therefore driven by permission activity, and the case-type name
+comes from `identity-fixtures`' label, not from anything the engine observes
+about a key. 2 of the 7 clean service accounts are keyless
+(`sa-workload-identity-eng` and `sa-workload-identity-finance`) and receive
+the same records, one per permission of their role.
+
+### Integrity failures and exit codes
+
+`eval` exits 0 whatever the scores are. It exits 1, with a message and no
+report written, when it cannot trust its inputs:
+
+- a legit cohort is not 6 (AWS) or 5 (GCP) members;
+- labels are missing: a column, a value, a requested or in-dataset identity
+  without a label, a repeated id, an unknown case type, or an in-scope type
+  with nothing planted;
+- the audit records disagree with the run: `run_start` or `run_end` missing
+  or out of place, more than one `run_id`, status not `ok`, counts that do
+  not match, a decision that differs from its returned finding, an unscored
+  finding type, or a record outside the requested dataset;
+- `simulation_outcome` is unknown or contradicts `verified_safe`, or one
+  identity's shadowed records disagree;
+- the audit log does not parse, or changes after detection;
+- a cloud's population is empty or repeats an id.
+
+Any other error, an unwritable audit log included, also exits nonzero. A
+usage error exits 2.
+
+### Determinism
+
+The reports hold no run id, timestamp, temporary path or host name. Keys and
+lists are ordered, ratios are integers plus a four-decimal string, and the
+data is identified by the SHA-256 of each file read. A test runs the CLI in
+separate processes with `PYTHONHASHSEED` 0, 1 and 2 and different temporary
+directories and compares bytes. Those processes use `-B` without `-I`,
+because `-I` ignores every `PYTHON*` variable.
+
+### Module-level probe
+
+Not pipeline output. For every AWS identity with an admin-level grant the
+harness calls `simulate_tightened_policy()` and `score_heuristic()` directly
+with a `"*"` removal candidate, before labels are loaded. The report shows
+two groups: the 6 legit admins, and the other admin-level holders with no
+decision record. Nothing is recommended, no audit record or metric is
+written, and the results enter no rate. GCP has no equivalent: no
+legit-broad principal holds a `"*"` permission, so there is no candidate.
+
+`tests/test_eval_score.py` checks the scorer against a synthetic fixture
+worked out by hand; `tests/test_eval_harness.py` covers the boundary,
+isolation, integrity failures, exit codes and determinism.
+
 ## MCP (v2, deferred)
 
 **Correction found during this session's grounding**: the CLI/dashboard
@@ -941,8 +1117,8 @@ Structure deliberately doesn't preclude these; none are built yet:
 identity-fixtures (a private repository) works end to end. That was the
 first scaffold. Since then effective-permissions computation, shadowed-
 grant and shadowed-binding detection, safe-simulation, heuristic scoring,
-MIG correlation, the pipeline and the CLI have been built; see
-`BUILD_LOG.md` for each session. The one piece still structure-only is
+MIG correlation, the pipeline, the CLI and the evaluation harness have been
+built; see `BUILD_LOG.md` for each session. The one piece still structure-only is
 `scoring/model.py::score_with_model`, which raises `NotImplementedError`
 because no Canvas model was trained (investigated for AWS and GCP, see
 `BUILD_LOG.md`).
