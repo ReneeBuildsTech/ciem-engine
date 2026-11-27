@@ -519,8 +519,8 @@ isn't a detection result.
 
 `python -m pytest tests/test_real_bridge_correlation.py -q` ->
 `8 passed`. Full suite: `python -m pytest tests/ -q` -> `73 passed`
-(65 prior + 8 new), zero regressions, with `identity-fixtures` pinned
-in `pyproject.toml` to commit `bfaecf5`.
+(65 prior + 8 new), zero regressions. `pyproject.toml` pins
+`identity-fixtures` to commit `0e8f170`.
 
 ### 5. Observability parity from the start
 

@@ -314,13 +314,13 @@ objective for this exact resource). Left the actual playbook re-run
 - `docs/ARCHITECTURE.md` -- new "MCP (v2, deferred)" section (the
   correction above, plus the real requirement it names); CLI and Grafana
   sections under non-negotiable #5.
-- `multicloud-identity-governance-NEW/k8s/grafana/ciem_engine_dashboard.json`
+- `multicloud-identity-governance/k8s/grafana/ciem_engine_dashboard.json`
   (new, in the MIG repo) -- 5 panels, real PromQL against real metric
   names from `observability/metrics.py`: simulated-safe rate, scoring
   disagreements (honestly labeled `KNOWN LIMITATION: always 0`),
   recommendations by finding_type, confidence median by cloud job,
   simulation outcomes by result.
-- `multicloud-identity-governance-NEW/ansible/playbooks/
+- `multicloud-identity-governance/ansible/playbooks/
   provision_mig_observability.yml` (MIG repo) -- one new task, adding
   `ciem_engine_dashboard.json` as a second key in the existing
   `grafana-dashboards` ConfigMap, same `lookup('file', ...)` pattern as
