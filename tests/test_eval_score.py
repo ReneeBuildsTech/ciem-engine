@@ -230,7 +230,7 @@ def test_an_outside_false_positive_alone_gives_a_printed_zero_precision():
 
 
 def test_precision_is_not_measurable_with_no_positive_identity():
-    labels = {"P01": "shadow_permission", "C01": "clean"}
+    labels = {"SH01": "shadow_permission", "C01": "clean"}
 
     result = score_case_type(
         SHADOW, [_shadow("C01", "would_break")], labels, set(labels), set(labels)
@@ -403,7 +403,7 @@ def test_cohort_candidate_without_a_label_is_an_integrity_failure():
 
 # Report assembly: which population each denominator uses, hand-worked
 #
-#  AWS   P1 planted, safe record      N1 clean          L1-L6 legit admins (clean)
+#  AWS   SH1 planted, safe record     N1 clean          L1-L6 legit admins (clean)
 #        O1 clean admin holder        D1 naming_drift   Z1 clean, not in dataset
 #  GCP   users: G1 planted, safe record; G2 clean; B1-B5 legit broad (clean)
 #        service accounts: S1 planted, safe twice; S2 clean, safe and would_break
@@ -415,15 +415,15 @@ def test_cohort_candidate_without_a_label_is_an_integrity_failure():
 def _synthetic_report():
     admins = [f"L{n}" for n in range(1, 7)]
     broad = [f"B{n}" for n in range(1, 6)]
-    aws_ids = ["P1", "N1", *admins, "O1", "D1"]
+    aws_ids = ["SH1", "N1", *admins, "O1", "D1"]
     gcp_types = {**{i: "user" for i in ["G1", "G2", *broad]}, "S1": "service_account", "S2": "service_account"}
     facts = {
         "aws": harness._CloudFacts(
             principal_types={i: "user" for i in aws_ids},
-            admin_holders=frozenset(["P1", "O1", *admins]),
+            admin_holders=frozenset(["SH1", "O1", *admins]),
             admin_holders_without_narrow_grant=frozenset(["O1", *admins]),
-            cohort_candidates=frozenset(["P1", *admins]),
-            wildcard_holders=frozenset(["P1", "O1", *admins]),
+            cohort_candidates=frozenset(["SH1", *admins]),
+            wildcard_holders=frozenset(["SH1", "O1", *admins]),
         ),
         "gcp": harness._CloudFacts(
             principal_types=gcp_types,
@@ -437,7 +437,7 @@ def _synthetic_report():
         aws={
             **{i: "clean" for i in aws_ids},
             "Z1": "clean",
-            "P1": "shadow_permission",
+            "SH1": "shadow_permission",
             "D1": "naming_drift",
         },
         gcp={
@@ -448,10 +448,10 @@ def _synthetic_report():
         },
     )
     decisions = {
-        "aws": [_shadow("P1")],
+        "aws": [_shadow("SH1")],
         "gcp": [_binding("G1"), _key("S1"), _key("S1"), _key("S2"), _key("S2", "would_break")],
     }
-    observations = {i: {"simulation_outcome": "safe", "confidence": "1.0000"} for i in ["P1", "O1", *admins]}
+    observations = {i: {"simulation_outcome": "safe", "confidence": "1.0000"} for i in ["SH1", "O1", *admins]}
     population = {"aws": [*aws_ids, "Z1"], "gcp": list(gcp_types)}
     return harness._build_report(population, facts, decisions, observations, labels, {"synthetic": "0" * 64})
 
