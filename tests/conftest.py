@@ -8,6 +8,13 @@ and the two variables the default is derived from are redirected.
 import pytest
 
 
+def pytest_configure(config):
+    """Skipped tests print their reason (some deploy tests need tools such as
+    logrotate), without having to pass -rs."""
+    if "s" not in config.option.reportchars:
+        config.option.reportchars += "s"
+
+
 def _redirect(patch: pytest.MonkeyPatch, root):
     path = root / "audit-log" / "audit.jsonl"
     patch.setenv("CIEM_AUDIT_LOG_PATH", str(path))

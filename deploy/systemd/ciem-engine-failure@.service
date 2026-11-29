@@ -1,0 +1,55 @@
+# ciem-engine-failure@.service -- started by OnFailure= of ciem-engine@.service.
+# Writes one error-level journal line and appends one record to
+# /var/log/ciem-engine/failures-%i.jsonl, which outlives a reboot even where
+# the journal does not. It notifies nobody. It has no environment file, so it
+# never sees the Pushgateway URL, and no network.
+#
+# It runs on the system interpreter, /usr/bin/python3, by absolute path, so that
+# a broken virtual environment does not take the reporter down with the run. The
+# script is standard library only. It still shares the script file under
+# /opt/ciem-engine/bin, the service user, the log directory and the system
+# Python that the environment itself links to.
+
+[Unit]
+Description=Record a failed ciem-engine scheduled run (%i)
+
+[Service]
+Type=oneshot
+User=ciem-engine
+Group=ciem-engine
+WorkingDirectory=/opt/ciem-engine
+ExecStart=/usr/bin/python3 -I -B /opt/ciem-engine/bin/ciem-run-check.py failed %i
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=ciem-engine-%i
+TimeoutStartSec=30
+
+UMask=0077
+LogsDirectory=ciem-engine
+LogsDirectoryMode=0700
+
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateNetwork=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+RestrictAddressFamilies=AF_UNIX
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RemoveIPC=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources

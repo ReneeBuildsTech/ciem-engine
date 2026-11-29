@@ -1,0 +1,17 @@
+# ciem-engine@.timer -- daily schedule for ciem-engine@.service (aws, gcp).
+# The data is synthetic and does not change; the cadence exercises scheduling.
+#
+# Persistent=true runs a missed slot when the timer next starts. A run that
+# starts and fails is not retried until the next slot.
+
+[Unit]
+Description=Daily ciem-engine run over synthetic fixtures (%i)
+
+[Timer]
+OnCalendar=*-*-* 06:20:00 UTC
+RandomizedDelaySec=5min
+Persistent=true
+Unit=ciem-engine@%i.service
+
+[Install]
+WantedBy=timers.target

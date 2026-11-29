@@ -1,0 +1,19 @@
+# Rotation for the scheduled ciem-engine run: the audit logs and the failure
+# records. Installed as /etc/logrotate.d/ciem-engine.
+#
+# nodateext: the distribution's /etc/logrotate.conf sets dateext, under which a
+# second rotation on the same day is skipped.
+# create 0600: the audit writer refuses a file that group or others can access.
+# rotate 5 discards older records.
+
+/var/log/ciem-engine/audit-*.jsonl /var/log/ciem-engine/failures-*.jsonl {
+    su ciem-engine ciem-engine
+    size 10M
+    rotate 5
+    compress
+    delaycompress
+    missingok
+    notifempty
+    nodateext
+    create 0600 ciem-engine ciem-engine
+}

@@ -25,6 +25,7 @@ Over-permissioned cloud access rarely comes from one bad policy. It comes from t
 - **Observability**: four Prometheus metrics with a best-effort Pushgateway push, following the pattern of MIG's own `metrics.py`. A run records three of the four (see Known Limitations).
 - **Per-decision audit log**: every finding a run returns is also written to a local JSON Lines file, between run start and end records. A run that cannot write it returns nothing (see [Audit log](#audit-log)).
 - **Evaluation harness**: `ciem-engine eval` scores a roster-wide run of both clouds against `identity-fixtures`' labels and writes a JSON and a markdown report (see [Evaluation Results](#evaluation-results) for what it can and cannot measure).
+- **Scheduled runs (a deployment pattern, over synthetic data)**: systemd units for a daily run per cloud, with a failure signal and a guarded installer. Installed and run under systemd on one development host from 2026-11-27 to 2026-11-29; on 2026-11-29 a forced test (size threshold lowered) rotated the logs under the system logrotate service (see [Scheduled runs](#scheduled-runs)).
 
 ---
 
@@ -97,6 +98,7 @@ The five numbered stages are the "5 non-negotiables" in `docs/ARCHITECTURE.md`: 
 - **Pipeline and CLI** (`pipeline.py`, `cli.py`) — `run_pipeline(cloud, identity_ids)` runs ingestion, effective permissions, detection, simulation and heuristic scoring for the identities it is given and returns `Finding` objects. For AWS, and for GCP humans, each shadowed finding is simulated and scored by removing the broad grant (AWS) or broad binding (GCP) it names, using a `"*"` removal candidate. For GCP service accounts, every permission the account's own role grants is checked and labeled `unused_service_account_key`. It records each recommendation and each real simulation as a metric and calls `push_metrics` once per run, under a job name per cloud (`ciem_engine_aws`, `ciem_engine_gcp`); the push is a no-op when `CIEM_PUSHGATEWAY_URL` is unset. It also writes the audit log, and raises `AuditWriteError`, returning nothing, if it cannot. `ciem-engine run` wraps it and nothing else: `--cloud aws|gcp` is required, then either `--identities` (comma-separated `employee_id` values for humans, `sa_id` values for GCP service accounts) or `--all`, with an optional `--json`. `ciem-engine eval --out-dir DIR` wraps the evaluation harness.
 - **Evaluation** (`evaluation/`) — `harness.py` runs both clouds against a temporary audit log, then loads labels through `ground_truth.py`, the only label reader in the `ciem_engine` package. `score.py` is pure scoring and `report.py` renders JSON and markdown.
 - **Observability** (`observability/metrics.py`) — `RECOMMENDATIONS_GENERATED` (counter), `RECOMMENDATION_CONFIDENCE` (histogram), `SIMULATION_OUTCOMES` (counter) and `SCORING_DISAGREEMENTS` (counter), recorded through `record_recommendation`, `record_simulation` and `record_scoring_disagreement`, plus `push_metrics` for the best-effort Pushgateway push. The pipeline calls the first two; nothing calls `record_scoring_disagreement` yet, because the model half of scoring is not trained. `observability/audit.py` is the per-decision audit log.
+- **Scheduled runs** (`deploy/`) — template systemd units for `aws` and `gcp`, a standard-library pre-check, post-check and failure handler (`bin/ciem-run-check.py`), a logrotate stanza and guarded build, install and uninstall scripts. The engine does not need it to run.
 - **Demo** (`scripts/ingest_demo.py`) — proves the dependency on `identity-fixtures` by printing real counts pulled through `ciem_engine.ingestion`.
 - **Canvas auto-shutdown** (`infra/canvas-auto-shutdown/`) — a cost guardrail for the SageMaker Canvas work: a CloudWatch alarm on time since last activity, an EventBridge rule and a Lambda that deletes the Canvas app after 30 idle minutes. `deploy.sh` takes a SageMaker domain and a user profile, and its own README records the 2026-09-06 deployment. The engine does not need it to run.
 
@@ -109,10 +111,11 @@ The five numbered stages are the "5 non-negotiables" in `docs/ARCHITECTURE.md`: 
 | Language | Python 3.11+ | `requires-python = ">=3.11"` |
 | Data handling | pandas, pyarrow | the activity events are tabular data |
 | Fixture data | `identity-fixtures` (private), pinned by commit in `pyproject.toml` | one shared synthetic dataset for ciem-engine and its siblings; the pin keeps the tests reproducible |
-| Observability | `prometheus_client`, Pushgateway | metrics pushed best-effort, so a metrics outage cannot fail a run |
+| Observability | `prometheus_client`, Pushgateway | metrics pushed best-effort, so a metrics outage cannot fail a run (still true of the engine; superseded for [scheduled runs](#scheduled-runs), where the unit fails) |
+| Scheduling | systemd service and timer, logrotate | a deployment pattern for a daily run; optional |
 | CLI | `argparse` | `ciem-engine run` and `ciem-engine eval`, thin wrappers over `run_pipeline()` and the evaluation harness |
 | Scoring | explainable heuristic; Amazon SageMaker Canvas model half (structure only) | a model was investigated and deliberately not trained (see Known Limitations) |
-| Tests | pytest, pytest-cov | 183 tests in 14 files |
+| Tests | pytest, pytest-cov | 359 tests in 16 files |
 | Packaging | setuptools | `pip install -e ".[dev]"` |
 
 ---
@@ -195,8 +198,14 @@ I'd rather list what isn't proven than let a passing test count imply it is.
 - **Simulation is scoped to what the fixture data can verify.** It does not claim to prove a change is safe in a live account. Where a candidate can't be verified, `verified_safe` and `confidence` stay unset rather than guessed.
 - **A run checks bounded candidates, not everything.** It does not scan every narrow grant for `unused_permission_candidate`: which candidates are worth surfacing for an arbitrary identity isn't built yet. The per-candidate simulation and scoring functions exist and are tested; the pipeline simulates the broad grant behind each shadowed finding, and the permissions of each GCP service account's own role.
 - **The data is private for now.** `identity-fixtures` is a private repository, so install, the ingestion demo, the evaluation and the test suite need read access to it, and the figures quoted here (about 75k activity events, 18 planted `shadow_permission` cases, the evaluation results) can't be reproduced without it. It is planned to be released separately; until then, outsiders cannot install a fresh clone. See [Private dependency](#private-dependency).
-- **The audit log is a plain local file.** It is opened append-only but is not tamper-evident. Rotation and retention are external, and the documented logrotate snippet is untested under the system logrotate service and SELinux.
-- **Test results are dated.** The last full run (2026-11-26) was `183 passed`.
+- **The audit log is a plain local file.** It is opened append-only but is not tamper-evident. Rotation and retention are external. The logrotate stanza was tested as an unprivileged user (2026-11-26). On one host under the system logrotate service, the daily run of 2026-11-29 00:02:59 EST was a correct no-op (files below `size 10M`), and a forced test that day (threshold set to 1 byte, service started by hand) rotated them. Not shown: a rotation caused by reaching 10M; the timer starting a rotation; a second same-day rotation and compression; the SELinux domain of the logrotate process (computed, not observed). Zero denial records does not show that nothing was refused.
+- **Scheduled runs are over synthetic fixtures only.** They demonstrate a deployment pattern and produce no real findings; they never read a real account. A run that succeeds does not mean "clean"; a missing record means "not evaluated".
+- **The live proof covers one development host (2026-11-27 to 2026-11-29).** Catch-up was shown only by backdating the timer's stamp file. It is unproven after a real power-off, and also after a virtual machine is paused and resumed.
+- **A dead timer is not detected, and a stale push looks current unless its age is read (2026-11-28).** After each induced failure the Pushgateway still showed the last good push, with its push-failure time at zero, and a job's series stayed through an uninstall and reinstall. No alerting rule on age or absence is shipped. The gateway used here keeps no state across pod restarts (read 2026-11-26; no restart was exercised in the live proof), so an `absent()` rule would also fire after each restart.
+- **SELinux: no denial naming ciem-engine recorded, and no confinement claimed (2026-11-28 and 2026-11-29).** The host read Enforcing (2026-11-28). Checks after the triggered runs of 2026-11-28 found zero AVC or SECCOMP records naming ciem-engine (23 checks). On 2026-11-29 the check covering the daily logrotate run found records from other domains, none naming ciem-engine, and the checks over the forced rotation test and its two hand-started runs found zero AVC or SECCOMP records. That does not show that nothing was refused: `dontaudit` rules and address-family refusals leave no record. The first scheduled runs were not checked. No SELinux policy is shipped.
+- **A failed scheduled run notifies nobody, and a failed catch-up is not retried until the next slot.**
+- **Dependencies are not pinned**, apart from `identity-fixtures`. Two installs can resolve different versions.
+- **Test results are dated.** The last full run (2026-11-27) was `359 passed`.
 - **This repo ships metrics, not dashboards.** No dashboard or alerting rules are tracked here.
 - **No MCP interface yet.** It is deferred to v2 (`docs/ARCHITECTURE.md`).
 - **AWS and GCP only.** Azure/Entra ID is not modeled.
@@ -236,7 +245,8 @@ The harness also calls the AWS simulation and heuristic directly, asking about r
 - Python 3.11 or newer, with pip and git
 - Read access to the private `identity-fixtures` repository (see [Private dependency](#private-dependency))
 - No AWS or GCP account is needed to run the engine; it reads fixture data only
-- Optional: a Prometheus Pushgateway, only if you want the metric push (it is best-effort)
+- Optional: a Prometheus Pushgateway, only if you want the metric push (it is best-effort in the engine; scheduled runs require one)
+- Optional: a Linux host with systemd and root access, only for scheduled runs
 - Optional: an AWS account, only for `infra/canvas-auto-shutdown/`, which the engine does not need
 
 ---
@@ -281,6 +291,24 @@ The file is created with mode 0600. A run fails if it cannot write the log, incl
 
 **A missing record means "not evaluated", not "checked and clean".** Narrow grants the pipeline cannot verify (every AWS narrow grant, and every GCP human's) are never candidates and never get a record of their own. Shadowed findings are evaluated only through the broad grant: the record names the narrow grant but says nothing about whether it is used. For AWS identities and GCP humans, a broad grant with no narrow grant beneath it is not evaluated either.
 
+### Scheduled runs
+
+A systemd timer for each cloud runs `ciem-engine run --cloud aws|gcp --all` daily at 06:20 UTC. **Every run is over synthetic fixtures: this demonstrates a deployment pattern (service and timer, environment file, audit log, Pushgateway, failure signal) and produces no real findings.** A run that succeeds does not mean "clean"; a missing record means "not evaluated".
+
+Status (2026-11-29): installed and run under systemd on one development host, and the timers left disabled. Shown there on 2026-11-27 and 2026-11-28: manual and timer-started runs, three kinds of induced failure with the failure handler, catch-up by stamp backdating, and uninstall and reinstall. Shown on 2026-11-29: the daily logrotate run at 00:02:59 EST was a correct no-op, and a forced test with the size threshold set to 1 byte rotated the live audit logs under the system logrotate service, after which each cloud's service ran once by hand and wrote to the new file. At the end of that test each live audit log held one run; the earlier runs are in the `.1` files.
+
+The unit fails if the run fails, if the audit log does not hold exactly one complete new run, or if no push newer than the start reaches the gateway. A failure is written to the journal and to a file by a handler that runs on the system Python, outside the run's virtual environment; nobody is notified. A failed unit can still hold a complete audit record. In the failure record, go by `service_result`: a failed post-check shows `service_result` `exit-code` with `exit_status` `"0"`.
+
+```bash
+deploy/build-wheelhouse.sh --out STAGE_DIR                # as yourself; needs the private dependency
+sudo STAGE_DIR/deploy/install.sh --stage STAGE_DIR        # dry run; add GO=1 after sudo to act
+sudoedit /etc/ciem-engine/ciem-engine.env                 # set CIEM_PUSHGATEWAY_URL
+sudo GO=1 STAGE_DIR/deploy/install.sh --enable-timers
+sudo STAGE_DIR/deploy/uninstall.sh                        # dry run; keeps the user, logs and env file
+```
+
+Keep `STAGE_DIR`: installing, enabling and uninstalling run its copies of the scripts. Design, checks, hardening and known gaps: `docs/ARCHITECTURE.md`, "Scheduled runs".
+
 ### Private dependency
 
 `identity-fixtures` is a private repository. `pip install -e ".[dev]"` fetches it over its git URL, so the install only works with read access to that repository, and fails without it. The ingestion demo and the test suite import it too. The figures quoted in this README (~75k activity events, 18 planted `shadow_permission` cases) come from it and can't be reproduced without that access. `pyproject.toml` pins it to a specific commit so the tests are reproducible; bump the pin on purpose when identity-fixtures changes.
@@ -292,7 +320,7 @@ It is private for now while its data goes through a pre-release review, and is p
 ## Verification
 
 ```bash
-# Full test suite: 183 tests (needs the private dependency above)
+# Full test suite: 359 tests (needs the private dependency above)
 source venv/bin/activate && pytest tests/ -q
 
 # Count the tests without running them
@@ -302,7 +330,9 @@ pytest --collect-only -q | tail -n 1
 python scripts/ingest_demo.py
 ```
 
-Last full run (2026-11-26): `183 passed`.
+Last full run (2026-11-27): `359 passed`.
+
+Some tests of the deploy files need tools such as `logrotate`, or a non-root user; without them they are skipped and the reason is printed.
 
 ---
 
@@ -326,10 +356,13 @@ ciem-engine/
 │   └── observability/               # metrics (Prometheus, best-effort push), audit (JSON Lines)
 ├── scripts/
 │   └── ingest_demo.py               # Real counts through ciem_engine.ingestion
-├── tests/                           # 183 tests in 14 files: ingestion, effective permissions
+├── tests/                           # 359 tests in 16 files: ingestion, effective permissions
 │                                    # (AWS, GCP), simulation (AWS, GCP), scoring (AWS, GCP),
 │                                    # MIG correlation, real-bridge correlation, pipeline, CLI,
-│                                    # audit log, evaluation (scoring, harness)
+│                                    # audit log, evaluation (scoring, harness), scheduled runs
+│                                    # (check script, deploy files)
+├── deploy/                          # Scheduled runs: systemd units, check script, logrotate
+│                                    # stanza, guarded build, install and uninstall scripts
 ├── infra/
 │   └── canvas-auto-shutdown/        # SageMaker Canvas idle auto-shutdown (deploy.sh, its own README)
 ├── docs/

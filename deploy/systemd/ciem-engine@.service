@@ -1,0 +1,74 @@
+# ciem-engine@.service -- one roster-wide run for one cloud (%i is aws or gcp).
+#
+# The run is over synthetic fixtures. It demonstrates a deployment pattern and
+# produces no real findings. A successful run does not mean "clean", and a
+# missing record means "not evaluated".
+#
+# Installed by deploy/install.sh. Design: docs/ARCHITECTURE.md, "Scheduled runs".
+
+[Unit]
+Description=ciem-engine scheduled run over synthetic fixtures (%i)
+Wants=network-online.target
+After=network-online.target
+OnFailure=ciem-engine-failure@%i.service
+
+[Service]
+Type=oneshot
+User=ciem-engine
+Group=ciem-engine
+WorkingDirectory=/opt/ciem-engine
+# Holds only the Pushgateway URL. No leading dash: a missing file fails the run.
+EnvironmentFile=/etc/ciem-engine/ciem-engine.env
+Environment=CIEM_AUDIT_LOG_PATH=/var/log/ciem-engine/audit-%i.jsonl
+Environment=PYTHONDONTWRITEBYTECODE=1
+
+ExecStartPre=/opt/ciem-engine/venv/bin/python -I -B /opt/ciem-engine/bin/ciem-run-check.py pre %i
+ExecStart=/opt/ciem-engine/venv/bin/ciem-engine run --cloud %i --all
+# The engine exits 0 when a metrics push fails, so the push is verified here.
+ExecStartPost=/opt/ciem-engine/venv/bin/python -I -B /opt/ciem-engine/bin/ciem-run-check.py post %i
+
+# The audit log is the record of a run. Printed findings are discarded.
+StandardOutput=null
+StandardError=journal
+SyslogIdentifier=ciem-engine-%i
+# systemd.service(5) does not say whether this bounds ExecStartPre=, ExecStart=
+# and ExecStartPost= one by one or all together. 180 s is above the sum of the
+# waits (60 s for the gateway, a 30 s push timeout, about 19 s of post-check
+# attempts) plus a run of under a second as measured, so it should do under
+# either reading. Socket timeouts apply per operation: the sum is not a hard
+# bound.
+TimeoutStartSec=180
+
+UMask=0077
+LogsDirectory=ciem-engine
+LogsDirectoryMode=0700
+RuntimeDirectory=ciem-engine-%i
+RuntimeDirectoryMode=0700
+
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+# ProcSubset=pid is left out: a traced run reads /proc/stat.
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RemoveIPC=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+# A traced run calls mbind, which is in @resources.
+SystemCallFilter=mbind

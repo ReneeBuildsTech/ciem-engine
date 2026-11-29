@@ -1,5 +1,344 @@
 # Build Log -- ciem-engine
 
+## Scheduled runs: live proof under systemd (2026-11-27 to 2026-11-29)
+
+The units, scripts and tests of the entry below were installed on one
+development host and run under systemd. Every run was over synthetic fixtures:
+this proves a deployment pattern and says nothing about any real account.
+
+The install came from a stage built from the working tree on 2026-11-27 at
+05:15 UTC (`source=worktree (uncommitted)`, source tree SHA-256 beginning
+`8ca1e8d8260b`). The raw outputs are kept outside the repository.
+
+**Status: criteria 1 to 10 met. Criteria 1 to 5 and 7 to 10 on 2026-11-28;
+criterion 6 (rotation) on 2026-11-29, by the forced-rotation test, after that
+day's daily `logrotate.service` run was a correct no-op. The timers were left
+disabled.**
+
+### Results, against the criteria fixed before the work
+
+| # | Criterion | Result |
+|---|---|---|
+| 1 to 3 | Manual run per cloud: unit result, audit run, gateway | Success; AWS 500 requested, 243 in dataset, 257 skipped, 31 records, 18 identities; GCP 199 / 199 / 0, 74 records, 27 identities; audit files 0600 and owned by the service user; one group per job with a fresh push; AWS `shadowed_grant` 31, all 31 safe; GCP `shadowed_binding` 15 and `unused_service_account_key` 59, 67 safe and 7 `would_break`; no disagreements |
+| 4 | Second run | Records equal apart from run id and timestamp; push time advanced; the gateway showed the second run's counts, not a running total |
+| 5 | Induced failures: audit file 0640, wrong URL, URL unset | Each failed the unit and ran the handler, and each was followed by a successful run |
+| 6 | Rotation under the system logrotate service | Daily run, 2026-11-29 00:02:59 EST: trigger condition not met, correct no-op. Forced test, 2026-11-29: threshold set to 1 byte and the service started twice by hand; the first start rotated all four files to `.1`, each with the SHA-256 of its backup, and made new empty files 0600, owned by the service user, `var_log_t`; the second changed nothing; stanza restored to its installed hash; each cloud's service then ran once by hand, succeeded and wrote to the new file |
+| 7 | Environment file | `root:root`, 0600, `etc_t` |
+| 8 | Near-term drop-in | Each service started at the set time with no manual start |
+| 9 | Stamp backdated two days | A catch-up run followed on timer activation |
+| 10 | Uninstall and reinstall | Timer state and units removed; user, logs and environment file kept; the next run appended to the old log |
+
+Also on the installed units: `systemd-analyze verify` exits 0 as root,
+security scores 1.4 (run unit) and 0.5 (failure unit), and `eval` from the
+deployed environment as the service user wrote reports with SHA-256 beginning
+`c7ac446b` (JSON) and `b25d6900` (markdown), the recorded values. The URL
+check (25 counts, after the triggered runs) found no journal line holding the
+URL or its host and port. The denial check (23 counts) found zero AVC or
+SECCOMP records naming ciem-engine; the host read Enforcing. A zero does not
+show that nothing was refused. No hardening directive was removed.
+
+### Rotation (2026-11-29)
+
+Daily run, 00:02:59 EST. The largest of the four files was 456,780 bytes,
+against `size 10M`. `logrotate.service` ended `success`, logrotate's state
+gained a dated entry for each file, and the files kept their hashes, with no
+`.1` or `.gz`. The service's journal shows start and finish only; that the
+files were skipped for size rests on their sizes and on a separate debug run
+later that morning. The denial check from midnight found records from other
+domains, none naming ciem-engine.
+
+Forced test, the one the criterion specifies, run by hand. After backups with
+recorded hashes, `size 10M` in the installed stanza was changed to `size 1`
+(in force from 11:34:49 to the restore at 11:39 EST) and `logrotate.service`
+was started twice:
+
+- 11:38:01: success. All four files renamed to `.1`, each with the SHA-256 of
+  its backup; four new empty files, 0600, `ciem-engine:ciem-engine`,
+  `var_log_t`; no dated names and no `.gz`.
+- 11:39:01: success, nothing changed: the new files were empty.
+
+The stanza was restored; its SHA-256 equals the original. Each cloud's service
+then ran once by hand and succeeded, logging "run over synthetic fixtures
+recorded and pushed", with no failure-handler line: AWS 500 requested, 243 in
+dataset, 18 identities, 31 records (33 lines, 17,695 bytes); GCP 199
+requested, 199 in dataset, 27 identities, 74 records (76 lines, 45,678 bytes).
+The URL check found no matching line in either scope, the denial checks over
+the test and the two runs found zero AVC or SECCOMP records, every `.1` hash
+was unchanged and the failure files were empty.
+
+**The live audit logs were rotated.** At the end of the test each held one run;
+the earlier runs are in the `.1` files, as are the earlier failure records. No
+log file was deleted.
+
+### Observed
+
+- A failed post-check records `exit_status` `"0"` with `service_result`
+  `exit-code`. `service_result` is the field to go by.
+- A failed unit can still hold a complete audit record (the wrong-URL case).
+- The audit-mode refusal appears as a traceback ending in `AuditWriteError`.
+- The `Persistent=true` catch-up run started about 3 ms after the timer
+  started; `RandomizedDelaySec=5min` did not delay it. Seen twice. No cause is
+  stated.
+- `systemctl show` can read blank once a oneshot service has unloaded; the
+  journal, the audit log and the gateway are the evidence.
+- `uninstall.sh` prints harmless "reset-failed ... not loaded" lines when
+  nothing is failed.
+- In the evaluation, `shadow_permission` is the fixtures' case type;
+  `evaluation/score.py` maps it to the `shadowed_grant` finding type.
+- The denial check first asked `ausearch` for `avc,seccomp` and so missed
+  `USER_AVC` records. It was changed to `avc,user_avc,seccomp` before the
+  first counted check.
+- The unit's environment (names only) did not include `SHELL`, which
+  `docs/ARCHITECTURE.md` had said systemd would set.
+- The first daily slot after the timers were enabled had been listed for about
+  06:21 UTC on 2026-11-28; both runs started late. Neither the URL check nor
+  the denial check covers those two runs. This is a separate matter from the
+  stamp-backdating catch-up (criterion 9) and no part of its proof.
+  - Owner-attested: the host laptop was closed overnight, so the virtual machine
+    was paused and resumed, not rebooted, and the late firing was on resume.
+  - Observed: one boot ID since 2026-11-14, and both ciem-engine timers and
+    `logrotate.timer` fired at 16:57:46 UTC (11:57:46 EST).
+
+### Owner decisions
+
+2026-11-27:
+
+1. The live run was approved after the changes listed first under "Late
+   changes".
+2. Criterion 6 is held until after the natural daily `logrotate.service` run.
+3. The reinstall that ends criterion 10 leaves the timers disabled; enabling
+   them is a separate decision.
+
+2026-11-28:
+
+4. Criterion 6 is judged from the natural `logrotate.service` run, against the
+   stanza's own condition. No rotation is a correct outcome if the condition is
+   not met. The forced-rotation test written into the criterion has not been
+   run.
+
+   **Amendment, later on 2026-11-28.** Before the natural run (due 2026-11-29
+   00:02 EST) had produced any result, the owner decided to read the natural run
+   first (expected to be a no-op) and then run the forced-rotation test the
+   criterion specifies. Criterion 6 stays unresolved until both outcomes are in.
+
+   **2026-11-29.** The forced test was done on this date; see the
+   "Rotation (2026-11-29)" section above.
+
+### Late changes
+
+Every change after the live run was approved (2026-11-27, 00:07 EST).
+
+Before the stage was built (00:09 to 00:13 EST), so the live proof ran with
+them:
+
+- `deploy/install.sh`: the usage lines run the stage's own copy, and the "Next"
+  line prints the script's own path.
+- `deploy/uninstall.sh`: the usage lines run the stage's own copy.
+- `deploy/build-wheelhouse.sh`: exports `PIP_NO_CACHE_DIR=1`.
+- `tests/test_deploy_units.py`: a test pinning that export (two cases; 357
+  tests became 359).
+- `README.md`, `docs/ARCHITECTURE.md` and the entry below: stage-copy commands,
+  the pip cache, the wording of another repository's heartbeat fix, the
+  pause-and-resume gap, and the test and fault counts.
+- Check scripts kept outside the repository: the URL check exits 2 when the
+  journal cannot be read; the denial check and the environment-name check were
+  written.
+
+After the stage was built:
+
+- `deploy/` and `tests/`: **no change.** On 2026-11-28 all 26 hashes in the
+  stage manifest (9 `deploy/`, 17 `tests/`) equaled the working tree, and
+  before the documentation pass so did the source tree hash. The 26 hashes were
+  equal again on 2026-11-29.
+- 2026-11-27, outside the repository: the step scripts that drove the live run
+  were written.
+- 2026-11-28, outside the repository: the denial check gained `user_avc`.
+- 2026-11-28, procedure: criterion 6 judged from the natural run (decision 4).
+- 2026-11-28, documentation only: this entry; the entry below (status line,
+  decision date, the reason the old logrotate snippet is superseded);
+  `README.md` (scheduled-run status, known limitations, the failure record);
+  `docs/ARCHITECTURE.md` (status, rotation, how to read a run, observed notes,
+  SELinux, known gaps, the case-type note, the `SHELL` statement superseded,
+  and the score of the unit without its hardening lines dropped so that only
+  the two shipped units' overall scores are quoted).
+- 2026-11-28, decision and documentation: decision 4 amended before the natural
+  run had produced a result (the natural run is read first, then the
+  forced-rotation test is run); the status line updated to match.
+- 2026-11-29, on the host only: the forced test set the installed stanza's
+  threshold to 1 byte and restored it; the repository copy was not edited.
+- 2026-11-29, documentation only: the criterion 6 results (this entry,
+  `README.md`, `docs/ARCHITECTURE.md`), the entry and status dates, and the
+  README's SELinux heading.
+
+### Not proven
+
+- Rotation caused by a file reaching 10M, or started by the timer: the forced
+  test lowered the threshold and started the service by hand (2026-11-29).
+- A second rotation on the same day, and compression: the second start found
+  empty files.
+- The SELinux domain of the logrotate process: computed, not observed.
+- Catch-up after a real power-off, and after a virtual machine is paused and
+  resumed.
+- Anything on a second host, or against a real account.
+- That nothing was refused by the sandbox or SELinux: zero denial records does
+  not show it. The domain of the ciem-engine process was not recorded.
+- The suite at the committed revision is re-run from a clean checkout after the
+  commit, so its result is not part of this entry. `2e55bad` itself has not
+  been re-run without the pip cache.
+
+### Explicitly not touched
+
+`src/`, `pyproject.toml`, `multicloud-identity-governance`, `zero-trust-mcp`
+and `identity-fixtures`.
+
+## Scheduled runs: systemd timer (2026-11-26)
+
+Builds the scheduled run committed to in a scoping conversation of 2026-09-10,
+as v1 scope. The repository holds no record of that conversation. v1 ingestion
+is fixtures-only, so the timer runs over synthetic data: it demonstrates a
+deployment pattern and produces no real findings. A timer run that succeeds
+does not mean "clean"; a missing record means "not evaluated".
+
+**Status on 2026-11-26: built and tested without root. Not yet installed or run
+under systemd.** Superseded for status by the live-proof entry above.
+
+### Found before writing any code, checked against the code and the host
+
+- `push_metrics()` catches every error, so `ciem-engine run` exits 0 on a
+  refused connection, an unresolvable name, an HTTP 302, 400, 404 or 500, a
+  malformed URL and a gateway that never answers (30.5 s). An unset or empty
+  URL is also exit 0, with no message. A wrong URL therefore cannot fail the
+  unit without a check outside the engine.
+- Audit failures exit 1. The writer refuses a symlink at the file itself and
+  follows one in a parent directory.
+- `ciem-engine run --identities ""` runs the whole roster: the empty string is
+  treated as no selection (`cli.py`).
+- The Pushgateway in use has no persistence file, so its series are lost when
+  its pod restarts.
+- The logrotate snippet in `docs/ARCHITECTURE.md` fails a second same-day
+  rotation under a `logrotate.conf` that sets `dateext`.
+- On one boot, the gateway was listening 12.4 s after
+  `network-online.target`. The journal held no other boot.
+- `observability/metrics.py` logs the full gateway URL at INFO on a successful
+  push and the exception text on a failed one. Nothing in the CLI, the package
+  or the units configures logging, and after real runs the root logger had no
+  handler, so the INFO line is not emitted. With INFO logging added by a probe,
+  the URL was logged.
+- At `2e55bad`: 183 tests passed; roster-wide coverage AWS 500 requested, 243
+  in dataset, 18 with a decision record (31 records), GCP 199 / 199 / 27 (74
+  records); `run --all --json` output 15,888 and 29,272 bytes, byte-identical
+  to the `fa84eb5` source on the same installed dependencies.
+
+### Owner decisions (2026-11-26)
+
+1. A failed push is caught by a post-check in `deploy/`; the engine is not
+   changed.
+2. The failure signal is an `OnFailure=` handler. A Prometheus age or
+   `absent()` rule is deferred and listed as a gap.
+3. Daily at 06:20 UTC, `RandomizedDelaySec=5min`.
+4. Template units, instances `aws` and `gcp`.
+5. `ciem-engine eval` is not scheduled.
+6. `Persistent=true` is shown by backdating the timer's stamp file only;
+   catch-up after a real power-off stays unproven.
+7. Uninstalling keeps the user, the logs and the environment file; purging is
+   a separate, guarded option.
+8. No `Restart=`. Retries would add duplicate decision records to the audit
+   log, would retry faults that cannot heal, and interact with start limits,
+   which count manual test starts too. A failed catch-up is therefore not
+   retried until the next slot.
+9. The failure handler alone runs on `/usr/bin/python3 -I -B`, so the reporter
+   does not share a failure domain with the virtual environment. Every other
+   interpreter stays in the environment.
+10. `RestrictAddressFamilies=` is left without `AF_NETLINK`. If the first real
+    run fails because of it, only that family is added and the score change
+    recorded.
+11. The engine keeps running through the console script, without `-I`;
+    `PYTHONDONTWRITEBYTECODE=1` stands in for `-B`.
+
+### Built
+
+- `deploy/` (new): two template services, a template timer,
+  `bin/ciem-run-check.py` (standard library only: pre-check, post-check,
+  failure record), an environment template, a logrotate stanza,
+  `build-wheelhouse.sh`, `install.sh` and `uninstall.sh` (dry run unless
+  `GO=1`). Design: `docs/ARCHITECTURE.md`, "Scheduled runs".
+- The stage manifest records the SHA-256 of every file under `deploy/` and
+  `tests/`; for a working-tree build it says `source=worktree (uncommitted)`
+  and names no source commit. The build disables pip's cache
+  (`PIP_NO_CACHE_DIR=1`, pinned by a test), so the pinned dependency is cloned.
+- `tests/test_deploy_check.py` and `tests/test_deploy_units.py` (new).
+- `tests/conftest.py`: skip reasons are printed without `-rs`.
+- `README.md` and `docs/ARCHITECTURE.md`.
+
+### Verification (2026-11-26 and 2026-11-27, without root)
+
+- `359 passed` (183 earlier + 176 new) in a new virtual environment
+  installed from a copy of the tree, `identity-fixtures` from its pinned git
+  URL (`direct_url.json` commit `0e8f170`).
+- `systemd-analyze verify`: clean on copies whose virtual-environment paths
+  point at stub executables; on the unchanged files it reports only those
+  missing executables. `systemd-analyze calendar` reads the schedule as daily
+  at 06:20 UTC. Offline security scores: 1.4 (run), 0.5 (failure).
+- A virtual environment installed the way `install.sh` installs it (built
+  wheels only, `--no-deps`) passed `pip check`. In it, pre-check, run and
+  post-check succeeded in order for both clouds against a stand-in gateway,
+  outside systemd and without the sandbox.
+- `eval` reports from that environment and from the older development
+  environment have the same SHA-256, beginning `c7ac446b` (JSON) and
+  `b25d6900` (markdown), the values recorded for the evaluation harness. The
+  two differ in `pandas`, `pyarrow`, `numpy` and `python-dateutil` versions.
+- Unsandboxed traces of the run, the check script and the handler: every
+  syscall is in `@system-service`, none in `@privileged`, and `mbind` is the
+  only one in `@resources`.
+- 36 deliberate faults, applied one at a time to a scratch copy of the new
+  files (26, then 8 for the handler and manifest changes, then 2 for the pip
+  cache), were each caught by the new tests. Not among them: removing the scripts' root check, because that
+  copy would have attempted real changes.
+- With `logrotate`, `gzip`, `bash`, `sha256sum`, `git` or `systemctl` hidden,
+  and with the system Python check made to fail, the new tests passed or
+  skipped with a reason. As a mapped root user 6 skipped and the rest passed.
+  Doing this found two faults in the tests, both fixed: the user name came from
+  the environment rather than the user id, and a proxy variable diverted
+  requests to the stand-in gateway.
+- The repository has no CI configuration, so none of this has run on a CI
+  runner.
+- The suite run counted above, on 2026-11-27, used `pip --no-cache-dir`, so
+  `identity-fixtures` was fetched from its URL. Without that option pip reused
+  a wheel it had cached for the same URL and commit, and `direct_url.json`
+  reads the same either way.
+
+### Supersedes (the older entries are left as written)
+
+- The logrotate snippet of the per-decision audit log work, in
+  `docs/ARCHITECTURE.md`, is replaced by `deploy/ciem-engine.logrotate`. The
+  old one did not set `nodateext`, so under a `logrotate.conf` that sets
+  `dateext` a second same-day rotation is skipped.
+- "A metrics outage cannot fail a run" remains true of the engine. For
+  scheduled runs it is superseded: the unit fails when the push cannot be
+  verified.
+
+### Open items
+
+- Install and run under systemd: the sandbox, the SELinux labels and denials,
+  rotation under the system logrotate service, the failure handler and the
+  catch-up path are all unproven.
+- No Prometheus age or `absent()` rule; a dead timer is not detected.
+- A failed catch-up run is not retried until the next slot.
+- Catch-up is unproven after a real power-off, and also after a virtual
+  machine is paused and resumed.
+- The failure handler still shares the check script file, the service user, the
+  log directory and the system Python with the run.
+- `observability/metrics.py` would log the gateway URL if INFO logging were
+  enabled. Unchanged.
+- Dependencies other than `identity-fixtures` are not pinned.
+- `--identities ""` runs the whole roster.
+
+### Explicitly not touched
+
+`src/` (detection, simulation, scoring, pipeline, audit log, metrics, CLI),
+`pyproject.toml`, `multicloud-identity-governance`, `zero-trust-mcp` and
+`identity-fixtures`.
+
 ## Evaluation harness (2026-11-26)
 
 Closes the evaluation-harness scoping commitment of 2026-09-10, as v1 scope:

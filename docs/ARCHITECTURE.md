@@ -865,26 +865,68 @@ changes nothing in any cloud, so rerunning is cheap.
 External only; nothing rotates in process. Because the file is reopened for
 every record, rename-and-create rotation needs no signal or
 `copytruncate`; a run that spans a rotation is split across two files and
-joined by `run_id`. A logrotate starting point:
+joined by `run_id`. The stanza for scheduled runs, `deploy/ciem-engine.logrotate`:
 
 ```
-/home/<user>/.local/state/ciem-engine/audit.jsonl {
-    su <user> <group>
+/var/log/ciem-engine/audit-*.jsonl /var/log/ciem-engine/failures-*.jsonl {
+    su ciem-engine ciem-engine
     size 10M
     rotate 5
     compress
     delaycompress
     missingok
     notifempty
-    create 0600 <user> <group>
+    nodateext
+    create 0600 ciem-engine ciem-engine
 }
 ```
 
+For runs by hand, use the same body with your own log path, user and group.
+
 `create 0600` matters: the writer refuses a file that group or others can
 access. `rotate 5` discards older records, so set retention deliberately.
-Tested on 2026-11-26 with logrotate 3.22.0 run by hand as an unprivileged
-user (forced rotations between real CLI runs). **Not tested** under the
-system logrotate service or its SELinux confinement.
+
+**First rotation.** A run measured 17,695 bytes of audit log for AWS and
+45,678 for GCP. Against `size 10M`, daily runs would first rotate after about 19
+months (AWS) and 7.5 months (GCP), so a live rotation test has to force it by
+lowering the threshold.
+
+**Superseded snippet (2026-11-26).** The snippet printed here before did not
+set `nodateext`. Under a distribution `logrotate.conf` that sets `dateext`,
+a second rotation on the same day is then skipped ("destination ... already
+exists, skipping rotation").
+
+**Tested** on 2026-11-26 with logrotate 3.22.0 as an unprivileged user, on a
+copy of the stanza (own paths, user and group) under a configuration that
+sets `dateext`, with real runs writing between forced rotations
+(`tests/test_deploy_units.py`).
+
+**Under the system logrotate service (2026-11-29, one development host).** The
+live check had two steps, in this order.
+
+1. The daily run of 00:02:59 EST was read against the stanza's own `size 10M`
+   condition. The largest file was 456,780 bytes. The service succeeded,
+   logrotate's state gained a dated entry for each of the four files, and the
+   files kept their hashes, with no `.1` or `.gz`: a correct no-op, which shows
+   no rotation.
+2. The forced-rotation test the criterion specifies: the threshold in the
+   installed stanza was set to 1 byte, `logrotate.service` was started twice by
+   hand, and the threshold was restored (installed SHA-256 equal to the
+   original). The first start renamed all four files to `.1`, each equal by
+   SHA-256 to a backup taken beforehand, and created new empty files 0600,
+   `ciem-engine:ciem-engine`, `var_log_t`, with no dated names and no `.gz`.
+   The second start changed nothing, since the new files were empty. Each
+   cloud's service then ran once by hand, succeeded and wrote one run to its
+   new file (AWS 33 lines, 17,695 bytes; GCP 76 lines, 45,678 bytes), and every
+   `.1` hash was unchanged.
+
+So the live audit logs on that host were rotated: at the end of the test each
+held one run, with the earlier runs in the `.1` files.
+
+**Not shown:** a rotation caused by reaching 10M; the timer starting a
+rotation; a second same-day rotation and compression; the SELinux domain of the
+logrotate process (computed, not observed). Zero denial records does not show
+that nothing was refused.
 
 ### Relation to zero-trust-mcp's audit log
 
@@ -898,6 +940,334 @@ a CLI runs from anywhere; and a write failure is an explicit error that
 withholds results.
 
 `tests/test_audit.py` is the proof.
+
+## Scheduled runs
+
+A systemd timer for each cloud runs `ciem-engine run --cloud <cloud> --all`
+once a day and checks the result.
+
+**v1 ingestion is fixtures-only, so every scheduled run is over synthetic
+data. The timer demonstrates a deployment pattern (system service and timer,
+environment file, audit log, Pushgateway and a failure signal). It produces
+no real findings.** A timer run that succeeds does not mean "clean". A
+missing record means "not evaluated" (see
+[above](#a-missing-record-means-not-evaluated)).
+
+**Status (2026-11-29): installed and run under systemd on one development
+host** (2026-11-27 to 2026-11-29), and the timers left disabled. The dated
+"Observed" notes below come from that live proof. Under the system logrotate
+service, the daily run of 2026-11-29 was a correct no-op and a forced test the
+same day rotated the logs (see [Rotation](#rotation)). Built and tested without
+root on 2026-11-26.
+
+The commitment to build it comes from a scoping conversation of 2026-09-10;
+the repository holds no record of it. The design adapts the timer pattern of
+`multicloud-identity-governance` (a oneshot service, a `Persistent=true`
+timer, the virtual environment's interpreter by absolute path) rather than
+reusing it: system-level template units instead of user units, a dedicated
+user, units tracked in this repository and a guarded installer.
+
+That repository's build log records why the interpreter is named by path. Of
+its reconcile wrapper: "`scripts/run_reconciliation.sh` invoked the main
+reconcile step with bare `python3`; under `systemd --user`'s minimal `PATH`
+(no venv activation), that resolves to `/usr/bin/python3`, which has neither
+package." The packages were `dotenv` and `prometheus_client`. Of its heartbeat
+unit: "`ExecStart` was still `/usr/bin/python3 -m scripts.heartbeat` — the bare
+system interpreter". **Both bare calls are earlier history.** The wrapper was
+fixed on 2026-09-04. The unit's fix is recorded as verified on 2026-09-05; no
+commit exists for it, because the unit is host configuration that the
+repository does not track. On 2026-11-26 both used the virtual environment's
+interpreter.
+
+### Files
+
+| In `deploy/` | Installed as | Role |
+|---|---|---|
+| `systemd/ciem-engine@.service` | `/etc/systemd/system/` | One roster-wide run for `%i` (`aws` or `gcp`) |
+| `systemd/ciem-engine@.timer` | `/etc/systemd/system/` | The daily schedule |
+| `systemd/ciem-engine-failure@.service` | `/etc/systemd/system/` | Started by `OnFailure=` |
+| `bin/ciem-run-check.py` | `/opt/ciem-engine/bin/` | Pre-check, post-check, failure record |
+| `ciem-engine.env.example` | `/etc/ciem-engine/ciem-engine.env` | `root:root` 0600, created only if absent |
+| `ciem-engine.logrotate` | `/etc/logrotate.d/ciem-engine` | See [Rotation](#rotation) |
+| `build-wheelhouse.sh`, `install.sh`, `uninstall.sh` | not installed | Build, install and remove |
+
+### One run
+
+1. `ExecStartPre`, the pre-check: the instance is `aws` or `gcp`;
+   `CIEM_AUDIT_LOG_PATH` is exactly this cloud's file and no parent of it is
+   a symlink; the Pushgateway URL is set, is `http` or `https`, and has no
+   whitespace, control character, user name or password, query or fragment.
+   It then waits for the gateway and records the start time.
+2. `ExecStart`: the console script in the virtual environment, by absolute
+   path, with `--all`. Printed findings are discarded (`StandardOutput=null`);
+   the audit log is the record, so `--json` is not passed.
+3. `ExecStartPost`, the post-check: exactly one new run for this cloud in the
+   audit log, ended `ok`, with as many decision records as `run_end` counts
+   and at least one requested identity in the dataset; and a push for job
+   `ciem_engine_<cloud>` on the gateway no older than the start time.
+
+The unit fails if any step exits nonzero or the start times out
+(`TimeoutStartSec=180`). systemd.service(5) does not say whether that bounds
+the three commands one by one or all together. The value is above the sum of
+the waits (60 s for the gateway, a 30 s push timeout, about 19 s of post-check
+attempts) plus a run measured at under a second. Socket timeouts apply per
+operation, so that sum is not a hard bound.
+
+**The engine is unchanged: a failed or unset push still exits 0, so a metrics
+outage cannot fail an engine run. For scheduled runs that is superseded at the
+unit level**: the post-check fails the unit when it cannot verify the push,
+although the run and its audit records are complete.
+
+Each cloud writes `/var/log/ciem-engine/audit-<cloud>.jsonl`. The directory
+is created by `LogsDirectory=` (0700, owned by the service user).
+
+**Reading a run.** `systemctl show` can read blank once a oneshot service has
+unloaded. Observed on 2026-11-28: `Result=success` with every timestamp blank
+and no invocation id. Cite the journal, the audit log and the gateway instead.
+
+### Interpreter and process environment
+
+The engine runs through the console script,
+`/opt/ciem-engine/venv/bin/ciem-engine`. Its shebang names the environment's
+Python, without `-I`. `PYTHONDONTWRITEBYTECODE=1` in the unit stands in for
+`-B`. The check script and the handler are started with `-I -B`.
+
+Nothing comes from a login shell: the environment is the one systemd assembles
+for the unit (systemd.exec(5)). The unit sets `CIEM_AUDIT_LOG_PATH` and
+`PYTHONDONTWRITEBYTECODE`, the environment file adds the URL, and systemd adds
+its own variables.
+
+- `PYTHONDONTWRITEBYTECODE` is the only `PYTHON*` variable that the unit or the
+  environment template sets.
+- `HOME` is set. The service user's home is `/nonexistent`, and the virtual
+  environment has user site-packages disabled.
+- Two things outside the unit can add variables, both only as root:
+  manager-wide settings (`DefaultEnvironment=`, `systemctl set-environment`;
+  on 2026-11-26 the development host's added no `PYTHON*` variable) and the
+  environment file.
+
+**Observed on 2026-11-28** (names only, from a temporary `ExecStartPre=` in the
+`aws` unit, removed afterwards): `CIEM_AUDIT_LOG_PATH`,
+`CIEM_PUSHGATEWAY_URL`, `HOME`, `INVOCATION_ID`, `JOURNAL_STREAM`, `LANG`,
+`LOGNAME`, `LOGS_DIRECTORY`, `PATH`, `PYTHONDONTWRITEBYTECODE`,
+`RUNTIME_DIRECTORY`, `SYSTEMD_EXEC_PID`, `USER` and `XDG_DATA_DIRS`. Values
+were not read, so the value of `HOME` follows from the user record.
+
+**Superseded (2026-11-28).** The earlier text here said systemd sets `SHELL`
+too. It was not among the names.
+
+### Environment file and the URL
+
+`/etc/ciem-engine/ciem-engine.env` holds one setting, the Pushgateway URL.
+The URL is never in a unit file or the repository. The installer creates the
+file in place and runs `restorecon`. It lives under `/etc` because of a
+lesson recorded in `zero-trust-mcp`'s architecture document: "`EnvironmentFile=`
+is read by PID1 itself (SELinux domain `init_t`) before the process is
+forked/exec'd as `User=`, and a file under a user's home directory is
+labeled `user_home_t` by default, which `init_t`'s targeted policy denies
+reading." A file moved from elsewhere keeps its old label, so edit it in
+place. The unit sets `CIEM_AUDIT_LOG_PATH`; a value in the environment file
+would override it, and the pre-check would then fail the run.
+
+The check script never prints the URL: its messages are its own, and for an
+unexpected error it prints only the exception class name. The engine's own
+error line for a failed push (`observability/metrics.py`) includes the
+exception text. With a refused connection, an unresolvable name, an HTTP
+error and a timeout the URL was not in that line; a space in the host put it
+there, and the pre-check rejects that. Other malformed values were not
+exhaustively tried. The same module logs the full URL at INFO after a
+successful push. Nothing in the CLI, this package or the units configures
+logging, so that line is not emitted; a caller that enabled INFO logging
+would write the URL to its log.
+
+### Failure signal
+
+`OnFailure=` starts `ciem-engine-failure@<cloud>.service`, which writes one
+journal line at error priority and appends one record to
+`/var/log/ciem-engine/failures-<cloud>.jsonl` (0600): time, cloud, unit and
+what systemd reports as the result, exit code, status and invocation id. The
+file is the durable copy; a journal without persistent storage is lost at
+reboot. The handler has no environment file and no network.
+
+The handler runs on the system interpreter, `/usr/bin/python3 -I -B`, so that
+a broken virtual environment does not take the reporter down with the run. It
+is the one command outside that environment; the script is standard library
+only. It still shares the script file under `/opt/ciem-engine/bin`, the service
+user, the log directory and the system Python that the environment itself
+links to. If one of those fails, only the failed units remain. It notifies
+nobody.
+
+**Observed on 2026-11-28**, with each failure induced for both clouds and
+followed by a successful run:
+
+| Induced failure | What happened | `service_result` | `exit_status` |
+|---|---|---|---|
+| Audit file mode 0640 | The engine exited 1; no record added; push time unchanged | `exit-code` | `"1"` |
+| Wrong URL | The engine exited 0 with a complete audit run; the post-check failed the unit; push time unchanged | `exit-code` | `"0"` |
+| URL unset | The pre-check failed; no run started | `exit-code` | `null` |
+
+- **Go by `service_result`.** A failed post-check records `exit_status` `"0"`.
+- A failed unit can hold a complete audit record (the wrong-URL case).
+- The audit-mode refusal reaches the journal as a Python traceback ending in
+  `AuditWriteError`. A plain message would be a polish item.
+
+### Schedule and catch-up
+
+`OnCalendar=*-*-* 06:20:00 UTC`, `RandomizedDelaySec=5min`,
+`Persistent=true`. The data does not change, so the findings are the same on
+every run and the cadence only exercises scheduling and keeps the last push
+recent.
+
+After a boot, a catch-up run can start before the gateway is up. The
+pre-check polls the gateway's `/-/ready` for up to 60 s. That is about five
+times the one boot measured on the development host, where the gateway was
+listening 12.4 s after `network-online.target` (4.6 s after its Kubernetes
+service reported started). One boot is a small sample, and it measures the
+listener, not reachability through the node port.
+
+If the wait expires, the pre-check logs a warning and the run proceeds: the
+audit log is written, the post-check then fails the unit and the handler
+records it. **A failed catch-up is not retried until the next scheduled
+slot.**
+
+`Restart=` is deliberately not set. Each retry would be a full run, adding
+duplicate decision records to the audit log. It would also retry faults that
+cannot heal, such as a wrong URL, and it depends on start limits, which count
+manual test starts too.
+
+`ciem-engine eval` is not scheduled: it pushes no metrics, uses a temporary
+audit log and gives the same result on unchanged data.
+
+**Observed on 2026-11-28:**
+
+- With a temporary near-term drop-in (no random delay, `AccuracySec=1s`), each
+  timer started its service at the set time with no manual start.
+- With a timer stopped, its stamp backdated two days and the timer started
+  again, a catch-up run started about 3 ms after the timer did.
+  `RandomizedDelaySec=5min` did not delay it. Seen twice, once per cloud; no
+  cause is stated here.
+- With a wrong URL, the pre-check waited out its 60 s and the run proceeded as
+  described above.
+
+**Late first runs (2026-11-28), separate from the stamp-backdating catch-up
+above and no part of its proof.** The first daily slot after the timers were
+enabled had been listed for about 06:21 UTC; both runs started late.
+
+- *Owner-attested:* the host laptop was closed overnight, so the virtual machine
+  was paused and resumed, not rebooted, and the late firing was on resume.
+- *Observed:* one boot ID since 2026-11-14, and both ciem-engine timers and
+  `logrotate.timer` fired at 16:57:46 UTC (11:57:46 EST).
+
+### Installation
+
+A dedicated system user, `ciem-engine`, with no login. The run and its checks
+live under `/opt/ciem-engine`, owned by root and readable by the group only,
+since the virtual environment holds the private dataset.
+
+```bash
+deploy/build-wheelhouse.sh --out <stage-dir>                   # as yourself; needs the private dependency
+sudo <stage-dir>/deploy/install.sh --stage <stage-dir>         # dry run
+sudo GO=1 <stage-dir>/deploy/install.sh --stage <stage-dir>    # install; timers are not enabled
+sudoedit /etc/ciem-engine/ciem-engine.env                      # set CIEM_PUSHGATEWAY_URL
+sudo GO=1 <stage-dir>/deploy/install.sh --enable-timers
+
+sudo <stage-dir>/deploy/uninstall.sh                           # dry run
+sudo GO=1 <stage-dir>/deploy/uninstall.sh                      # keeps the user, logs and environment file
+sudo GO=1 <stage-dir>/deploy/uninstall.sh --purge              # deletes those too
+```
+
+Keep the stage directory: installing, enabling and uninstalling all run its
+copies of the scripts. If it is gone, build a new one.
+
+The build step takes a committed revision (`--rev`, default `HEAD`) or the
+working tree (`--worktree`) and writes wheels, that source's deploy files, a
+manifest and checksums. It runs pip with the cache disabled
+(`PIP_NO_CACHE_DIR=1`), so `identity-fixtures` is cloned from its pinned URL
+on each build and not taken from a wheel pip cached earlier. Root then installs
+from the stage's wheels only (`--no-index --no-deps`), so it needs no network
+and no credentials. Running the stage's own copies of the scripts keeps them
+inside what the manifest describes.
+
+The manifest records the source, the `identity-fixtures` commit, `pip freeze`
+and the SHA-256 of every file under `deploy/` and `tests/`. For a committed
+revision it names the commit. For `--worktree` it says
+`source=worktree (uncommitted)` and names no source commit, even if the tree
+matches one; the file hashes are what can be compared with a later commit. The
+installed packages' own metadata points at wheel files, so the manifest is the
+provenance record. Dependencies other than `identity-fixtures` are not pinned:
+two builds can resolve different versions.
+
+**Observed on 2026-11-28:** uninstalling removed the units, the rotation file,
+`/opt/ciem-engine` and the timer stamps, and kept the user, the logs and the
+environment file unchanged. Reinstalling from the same stage left the timers
+disabled, and the next runs appended to the old audit logs. `uninstall.sh`
+prints "Failed to reset failed state ... not loaded" lines when nothing is
+failed; they are harmless and it continues.
+
+### Hardening
+
+`systemd-analyze security` (lower is better) gives the run unit 1.4 and the
+failure unit 0.5, offline on 2026-11-26 and on the installed units on
+2026-11-27. **The score rates directives. It does not show that the service
+runs under them.** Both units did run under them on 2026-11-28, and no
+directive was changed.
+
+- The syscall filter allows `@system-service` without `@privileged` and
+  `@resources`, plus `mbind`, which an unsandboxed trace of the run calls.
+- `ProcSubset=pid` is left out: the traced run reads `/proc/stat`.
+- Resolving the gateway's host name opens an `AF_NETLINK` socket, which
+  `RestrictAddressFamilies=` does not allow. With that socket call made to
+  fail by fault injection, name resolution still worked. No live run failed
+  for lack of it; the record kept does not say whether the live URL needs name
+  resolution.
+- Network egress is not restricted.
+- No SELinux policy is shipped, and no SELinux confinement of the process is
+  claimed.
+
+**SELinux, observed on 2026-11-28.** The host read Enforcing. Installed labels
+were `usr_t` on `/opt/ciem-engine`, `bin_t` on the console script and the check
+script, `systemd_unit_file_t` on the units, `etc_t` on the environment and
+rotation files and `var_log_t` on the logs. Checks after the triggered runs
+found zero AVC or SECCOMP records naming ciem-engine (23 checks). The first
+version of that check did not ask for `USER_AVC` records; every counted check
+used the corrected one. A zero does not show that nothing was refused
+(`dontaudit` rules and address-family refusals leave no record), the process
+domain was not recorded, and the first scheduled runs were not checked.
+
+**SELinux and rotation, 2026-11-29.** The rotated files and the new ones were
+labelled `var_log_t`. The check covering the daily logrotate run found records
+from other domains, none naming ciem-engine; the checks over the forced rotation
+test and its two hand-started runs found zero AVC or SECCOMP records. The domain
+of the logrotate process was computed, not observed. A zero does not show that
+nothing was refused.
+
+### Known gaps
+
+- **A dead timer is not detected.** The gateway keeps a job's series until the
+  next push, so the last good push stays visible unless its age is watched.
+  Observed on 2026-11-28: after each induced failure the last good push time
+  stayed, with the push-failure time at zero, and a job's series stayed through
+  an uninstall and reinstall. No age or `absent()` rule is shipped. The gateway
+  used here keeps no state across pod restarts (read 2026-11-26; no restart was
+  exercised in the live proof), so an `absent()` rule would also fire after
+  each restart until the next run.
+- A failed run notifies nobody, and a failed catch-up is not retried until the
+  next slot.
+- `Persistent=true` catch-up is unproven after a real power-off, and also after
+  a virtual machine is paused and resumed.
+- Rotation under the system logrotate service was shown by a forced test only
+  (2026-11-29). Not shown: a rotation caused by reaching 10M; the timer starting
+  a rotation; a second same-day rotation and compression; the SELinux domain of
+  the logrotate process (computed, not observed). Zero denial records does not
+  show that nothing was refused.
+- The post-check expects exactly one new run, so a manual run writing the same
+  audit file at the same time fails it.
+
+`tests/test_deploy_check.py` and `tests/test_deploy_units.py` cover the check
+script, the unit settings, the rotation stanza, the manifest and the scripts'
+dry runs, without root, systemd or a live gateway. Besides Python they use
+`bash` and GNU command-line tools, `git`, `logrotate` with `gzip`, and
+`/usr/bin/python3`; a test whose tool is absent is skipped and says which.
 
 ## Evaluation
 
@@ -956,6 +1326,9 @@ cannot show".
 | `shadow_permission` | `shadowed_grant` | **at least one** of the identity's records is `safe` and `verified_safe` | AWS identities in dataset |
 | `gcp_shadowed_binding` | `shadowed_binding` | the same | GCP human principals in dataset |
 | `unused_service_account_key` | `unused_service_account_key` | **every** record for the account is `safe` and `verified_safe` | GCP service accounts in dataset |
+
+A case type is the fixtures' label; `evaluation/score.py` maps it to a finding
+type. `shadow_permission` is a case type and `shadowed_grant` its finding type.
 
 - One identity's records of a shadowed type all evaluate removal of the
   broad grant, so they must agree on `simulation_outcome`; a disagreement is
