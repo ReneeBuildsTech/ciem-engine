@@ -4,17 +4,43 @@ Cost guardrail for the CIEM/agentic-AI-IAM thread: automatically stops an
 idle SageMaker Canvas app after 30 minutes, so a forgotten Canvas session
 doesn't quietly run up charges overnight.
 
-## Status: deployed and live
+## Status: superseded 2026-12-02 -- stack and profile removed
 
-Deployed 2026-09-06 against `ciem-engine-domain` (`<sagemaker-domain-id>`, `us-east-1`),
-user profile `<user-profile-name>`. Stack `canvas-auto-shutdown-<user-profile-name>`: `CREATE_COMPLETE`.
-Lambda `canvas-auto-shutdown-<user-profile-name>-DeleteCanvasAppFunction`: `Active`.
-CloudWatch alarm `canvas-auto-shutdown-<user-profile-name>-TimeSinceLastActiveAlarm`:
-`OK`, threshold 1800s (30 min), 300s (5 min) evaluation period, scoped to
-this exact domain + user profile. EventBridge rule wired to the alarm's
-exact ARN, targeting the Lambda. Deployed immediately after the Canvas
-app reached `InService` -- no window where the domain existed without
-this guardrail.
+On 2026-12-02 the `canvas-auto-shutdown-<user-profile-name>` stack, the
+Canvas-managed space and the user profile were deleted, to cut cost. The
+domain `ciem-engine-domain` (`<sagemaker-domain-id>`, `us-east-1`) was kept: it
+is empty (the home EFS held 6 KB) and no app was running. This directory stays
+in the repo as reusable infrastructure code, not as a description of anything
+currently deployed.
+
+Why: over the previous 30 days the space's 100 GB gp3 volume was the entire
+Canvas cost line. The guardrail below deletes the idle Canvas app, but it does
+not cover the space's provisioned storage, so the volume kept billing while
+nothing ran (see Known limitation).
+
+Earlier state (superseded): deployed 2026-09-06 against `ciem-engine-domain`,
+user profile `<user-profile-name>`, stack `CREATE_COMPLETE`, Lambda `Active`,
+alarm `OK` with threshold 1800s (30 min) and a 300s (5 min) evaluation period,
+scoped to that domain and user profile, with an EventBridge rule wired to the
+alarm's exact ARN and targeting the Lambda. It was deployed immediately after
+the Canvas app reached `InService`, so there was no window where the domain
+existed without the guardrail. Older `BUILD_LOG.md` entries that say "Domain
+`InService`" or "auto-shutdown Lambda `Active`" describe this earlier state.
+
+### Known limitation: provisioned storage is not covered
+
+The guardrail stops idle app-hours: it deletes the Canvas app after 30 idle
+minutes. It does not cover the space's provisioned storage (a 100 GB gp3 volume
+in the deployment above), which bills for as long as the space exists, whether
+or not an app is running.
+
+### To re-add Canvas
+
+`deploy.sh` needs an existing SageMaker domain ID and an existing user profile
+name. Creating the domain is not in this repo. With a domain in place:
+
+1. Create a user profile in the domain.
+2. Run `./deploy.sh <DomainId> <UserProfileName>`.
 
 ## What this deploys
 

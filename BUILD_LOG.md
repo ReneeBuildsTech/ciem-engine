@@ -1,5 +1,29 @@
 # Build Log -- ciem-engine
 
+## Canvas infrastructure removed to cut cost (2026-12-02)
+
+Docs-only entry; no code changed. Verified live on 2026-12-02:
+
+- The SageMaker Canvas auto-shutdown CloudFormation stack, the Canvas-managed
+  space and the user profile were deleted.
+- The domain `ciem-engine-domain` (`<sagemaker-domain-id>`) was kept. It is
+  empty (the home EFS held 6 KB) and no app was running.
+- Reason: the space's 100 GB gp3 volume was the entire Canvas cost line over
+  the previous 30 days.
+
+**Known limitation:** the auto-shutdown guardrail deletes the idle Canvas app
+(and so stops app-hours), but it does not cover the space's provisioned
+storage. The volume kept billing while nothing ran.
+
+`infra/canvas-auto-shutdown/` stays in the repo as reusable infrastructure
+code. Its README now carries a dated superseded note and the steps to re-add
+Canvas (create a user profile in the domain, then run `deploy.sh`).
+
+Older entries below that say "Domain `InService`", "auto-shutdown Lambda
+`Active`" or "no cost incurred" describe the earlier state, as of their own
+dates, and are superseded by this entry for the present state. They are left
+as written.
+
 ## Scheduled runs: live proof under systemd (2026-11-27 to 2026-11-29)
 
 The units, scripts and tests of the entry below were installed on one

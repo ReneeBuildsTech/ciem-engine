@@ -307,7 +307,8 @@ across an active/dormant peer pair within the same bound role.
   not a real second opinion. Separately confirmed the live AWS infra
   (Domain `<sagemaker-domain-id>` `InService`, execution role, S3 bucket,
   auto-shutdown Lambda -- all still present, no Canvas app currently
-  running, no cost being incurred) and that SageMaker Canvas itself is a
+  running, no cost being incurred; superseded 2026-12-02, see the note
+  after this paragraph) and that SageMaker Canvas itself is a
   point-and-click Studio web UI with no scriptable training API, so
   training it programmatically as an agent isn't possible even setting
   the sample-size problem aside. Per this repo's verification standard:
@@ -318,6 +319,16 @@ across an active/dormant peer pair within the same bound role.
   larger-population target variable is identified. See
   `scoring/model.py`'s docstring and `BUILD_LOG.md` for the full
   investigation.
+
+  **Superseded 2026-12-02 (infra state only; the scoring conclusion above
+  is unchanged).** The Canvas auto-shutdown stack, the Canvas-managed space
+  and the user profile were deleted to cut cost. The domain
+  `ciem-engine-domain` was kept, empty, with no app running. The space's
+  100 GB gp3 volume had been the entire Canvas cost line over the previous
+  30 days: the guardrail deletes the idle Canvas app but does not cover the
+  space's provisioned storage. The "live AWS infra" statements in this
+  section and the one below describe the earlier state. See
+  `infra/canvas-auto-shutdown/README.md` and `BUILD_LOG.md`.
 
   **GCP investigated separately (session 9) -- checked rather than
   assumed to share AWS's answer, and it's an even clearer "no".** GCP's
@@ -339,7 +350,8 @@ across an active/dormant peer pair within the same bound role.
     here would be fit to reproduce its own input feature.
 
   Live AWS infra re-checked as part of this investigation: unchanged
-  since the original check (Domain `InService`, zero active Canvas apps,
+  since the original check (as of 2026-09-16, superseded 2026-12-02 by
+  the infra removal noted above: Domain `InService`, zero active Canvas apps,
   S3 bucket empty, auto-shutdown Lambda `Active`/alarm `OK`, zero
   models/endpoints/training jobs/AutoML jobs/model package groups) -- no
   drift, no cost incurred. Same conclusion as AWS, reached independently
