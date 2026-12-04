@@ -89,7 +89,7 @@ def pushes(monkeypatch) -> list:
 
 @pytest.mark.parametrize(
     "cloud, expected_decisions, expected_evaluated",
-    [(Cloud.AWS, 31, 243), (Cloud.GCP, 74, 199)],
+    [(Cloud.AWS, 36, 243), (Cloud.GCP, 74, 199)],
 )
 def test_one_record_per_returned_finding(audit_log_path, cloud, expected_decisions, expected_evaluated):
     identity_ids = _all_identity_ids(cloud)

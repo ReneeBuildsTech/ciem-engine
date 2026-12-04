@@ -45,6 +45,34 @@ by name, so a cohort member holds no narrow grant, the detector emits
 nothing for them and none gets a decision record. The cohort's
 false-positive rate is not measurable (see "Evaluation").
 
+**Superseded for AWS (2026-12-04).** The two paragraphs above describe
+`identity-fixtures` at `0e8f170` and are left as written. At `5cd28ea`,
+`EMP0430` is unchanged (`platform-admins` plus `IAMAdminScopedPolicy`, so it
+still has no narrow grant and no finding). The other five cohort members,
+`EMP0431`, `EMP0433`, `EMP0434`, `EMP0435` and `EMP0495`, hold
+`platform-admins` plus one narrow policy: `ITSupportIAMReadOnly` for the first
+two, `ComplianceAuditReadOnly` for the other three. The engine does not class
+either as admin-level, so each of the five gets exactly one shadowed-grant
+finding against `AdministratorAccess`. Across all 243 AWS identities 23 now
+have a finding (36 findings: 31 on the 18 planted cases and 5 on the cohort),
+and the flagged set is the 18 planted identities plus those five. The
+acceptance target above (all 18 planted, nobody else) is therefore stale as
+worded: the 18 still resolve, and the five cohort members are the only others.
+The cohort is still 6, and the GCP files are unchanged.
+
+The AWS cohort's false-positive rate is measured, not by construction: 2 of 5
+evaluated (`EMP0435` and `EMP0495` simulate safe, because neither has an
+admin-tell event in the window), with `EMP0430` not evaluated. Shadowed-type
+precision for AWS is 18 of 20. See the README, "AWS legit-admin cohort
+(2026-12-04)", for the per-identity table. Its confidence values are probe
+confidence, read from the module-level observation section of the eval report;
+the report holds no per-decision confidence, and they were not derived
+separately. The GCP side and route B
+(bringing admin-level holders with no narrow grant into engine scope) remain
+dated future work for v2, planned and scoped on these measured results; GCP
+needs an engine classification decision as well as a fixtures change, and both
+ship under one pin bump. Neither is done.
+
 See `ciem_engine/ingestion/aws_grants.py` for the
 roster->`Identity`/`Grant` adapter (identity-fixtures only names
 policies/groups, it never defines real IAM statement content, so two
@@ -556,7 +584,7 @@ isn't a detection result.
 `python -m pytest tests/test_real_bridge_correlation.py -q` ->
 `8 passed`. Full suite: `python -m pytest tests/ -q` -> `73 passed`
 (65 prior + 8 new), zero regressions. `pyproject.toml` pins
-`identity-fixtures` to commit `0e8f170`.
+`identity-fixtures` to commit `5cd28ea`.
 
 ### 5. Observability parity from the start
 
@@ -822,8 +850,10 @@ exception messages, ground truth.
   record says nothing about whether it is needed.
 - For AWS identities and GCP humans, a broad grant with no narrow grant
   beneath it produces no finding, so it is not evaluated either. On the
-  fixture data, 19 of the 37 AWS identities holding an admin-level grant
-  have no record, all of them because they hold no narrow grant.
+  fixture data at `5cd28ea`, 14 of the 37 AWS identities holding an admin-level
+  grant have no record, all of them because they hold no narrow grant. (It was
+  19 of 37 at `0e8f170`, before five legit admins were given a narrow policy;
+  superseded 2026-12-04.)
 - A run that failed or was interrupted, and lines removed by rotation,
   say nothing either way.
 
@@ -965,12 +995,13 @@ no real findings.** A timer run that succeeds does not mean "clean". A
 missing record means "not evaluated" (see
 [above](#a-missing-record-means-not-evaluated)).
 
-**Status (2026-11-29): installed and run under systemd on one development
-host** (2026-11-27 to 2026-11-29), and the timers left disabled. The dated
-"Observed" notes below come from that live proof. Under the system logrotate
-service, the daily run of 2026-11-29 was a correct no-op and a forced test the
-same day rotated the logs (see [Rotation](#rotation)). Built and tested without
-root on 2026-11-26.
+**Status (2026-12-01): installed and run under systemd on one development
+host** (2026-11-27 to 2026-11-29). The timers were left disabled on 2026-11-29
+and enabled on 2026-11-30; the first scheduled runs were on 2026-12-01 (see the
+README). The dated "Observed" notes below come from the live proof of
+2026-11-27 to 2026-11-29. Under the system logrotate service, the daily run of
+2026-11-29 was a correct no-op and a forced test the same day rotated the logs
+(see [Rotation](#rotation)). Built and tested without root on 2026-11-26.
 
 The commitment to build it comes from a scoping conversation of 2026-09-10;
 the repository holds no record of it. The design adapts the timer pattern of
@@ -1416,7 +1447,10 @@ Not pipeline output. For every AWS identity with an admin-level grant the
 harness calls `simulate_tightened_policy()` and `score_heuristic()` directly
 with a `"*"` removal candidate, before labels are loaded. The report shows
 two groups: the 6 legit admins, and the other admin-level holders with no
-decision record. Nothing is recommended, no audit record or metric is
+decision record. As of 2026-12-04 the first group is no longer all without a
+record: 5 of its 6 members have one (superseded for AWS; the earlier reading
+of that row as holders with no decision record described `0e8f170`). The group
+label is kept as is. Nothing is recommended, no audit record or metric is
 written, and the results enter no rate. GCP has no equivalent: no
 legit-broad principal holds a `"*"` permission, so there is no candidate.
 

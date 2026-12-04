@@ -115,7 +115,7 @@ The five numbered stages are the "5 non-negotiables" in `docs/ARCHITECTURE.md`: 
 | Scheduling | systemd service and timer, logrotate | a deployment pattern for a daily run; optional |
 | CLI | `argparse` | `ciem-engine run` and `ciem-engine eval`, thin wrappers over `run_pipeline()` and the evaluation harness |
 | Scoring | explainable heuristic; Amazon SageMaker Canvas model half (structure only) | a model was investigated and deliberately not trained (see Known Limitations) |
-| Tests | pytest, pytest-cov | 359 tests in 16 files |
+| Tests | pytest, pytest-cov | 360 tests in 16 files |
 | Packaging | setuptools | `pip install -e ".[dev]"` |
 
 ---
@@ -140,9 +140,11 @@ There's no formal compliance-framework mapping for ciem-engine. These are the co
 
 ## Evaluation Results
 
-`ciem-engine eval`, run on 2026-11-26 over both clouds roster-wide, against `identity-fixtures` at the pinned commit. **These are measurements on synthetic fixtures generated for this project, not on real accounts.**
+`ciem-engine eval`, run once on 2026-12-04 over both clouds roster-wide, against `identity-fixtures` at commit `5cd28ea`. **These are measurements on synthetic fixtures generated for this project, not on real accounts.**
 
-Recall is measurable for all three planted case types. Precision is measurable for one of them. Neither legit-cohort false-positive rate is measurable.
+The earlier run (2026-11-26, at `0e8f170`) is superseded for AWS. It could not measure AWS shadowed-type precision or the AWS legit-admin false-positive rate, because no clean AWS identity had a decision record. The GCP figures below did not change.
+
+Recall is measurable for all three planted case types. Precision is measurable for two of them. The AWS legit-admin false-positive rate is measurable on 5 of the 6 cohort members; the GCP legit-broad rate is not measurable.
 
 **Measurable**
 
@@ -151,19 +153,19 @@ Recall is measurable for all three planted case types. Precision is measurable f
 | Recall, `shadow_permission` (AWS) | 18/18 |
 | Recall, `gcp_shadowed_binding` (GCP) | 15/15 |
 | Recall, `unused_service_account_key` (GCP) | 5/5 |
+| Precision, `shadow_permission` (AWS) | 18/20 (0.9000), with 5 of 173 clean AWS identities holding a decision record; the 2 false positives are `EMP0435` and `EMP0495` (superseded 2026-12-04: the earlier "not measurable" for AWS) |
 | Precision, `unused_service_account_key` | 5/5, with 7 of 7 clean service accounts holding a decision record |
+| False-positive rate, AWS legit-admin cohort | 2 of 5 evaluated (0.4000); `EMP0430` is not evaluated, it has no decision record (superseded 2026-12-04: the earlier "not measurable" for AWS). See [AWS legit-admin cohort](#aws-legit-admin-cohort-2026-12-04) |
 
 **Not measurable**
 
 | Measure | Result |
 |---|---|
-| Precision, `shadow_permission` | not measurable: 0 of 173 clean AWS identities have a decision record |
 | Precision, `gcp_shadowed_binding` | not measurable: 0 of 172 clean GCP human principals have a decision record |
-| False-positive rate, AWS legit-admin cohort | not measurable: 0 of 6 have a decision record |
 | False-positive rate, GCP legit-broad cohort | not measurable: 0 of 5 have a decision record |
 
 - Shadowed recall reflects agreement with the fixture generator.
-- The legit cohorts never reach the scorer: no member gets a candidate, so nothing is simulated or scored for them.
+- The GCP legit-broad cohort never reaches the scorer: no member gets a candidate, so nothing is simulated or scored for them. Superseded for AWS (2026-12-04): five of the six legit admins now get a candidate and a decision record; `EMP0430` still does not.
 - All data is synthetic.
 
 **Counts**
@@ -171,16 +173,36 @@ Recall is measurable for all three planted case types. Precision is measurable f
 | | `shadow_permission` | `gcp_shadowed_binding` | `unused_service_account_key` |
 |---|---|---|---|
 | Planted | 18 | 15 | 5 |
-| True positive / false positive / false negative | 18 / 0 / 0 | 15 / 0 / 0 | 5 / 0 / 0 |
+| True positive / false positive / false negative | 18 / 2 / 0 | 15 / 0 / 0 | 5 / 0 / 0 |
 | Unlabeled positive | 0 | 0 | 0 |
-| Clean units with a decision record | 0 of 173 | 0 of 172 | 7 of 7 |
+| Clean units with a decision record | 5 of 173 | 0 of 172 | 7 of 7 |
 
 | Cloud | Requested | In dataset | With a decision record |
 |---|---|---|---|
-| AWS | 500 | 243 | 18 (31 records) |
+| AWS | 500 | 243 | 23 (36 records) |
 | GCP | 199 | 199 | 27 (74 records) |
 
 Counted but not scored, because they are identity-reconciliation cases or accounts with no binding: `naming_drift` 20, `stale_identity_map` 16, `orphaned_no_okta` 14, `unmapped_live_user` 12 and `orphaned_service_account` 8.
+
+#### AWS legit-admin cohort (2026-12-04)
+
+Five of the six legit AWS admins hold `platform-admins` plus one narrow policy; `EMP0430` is unchanged. The cohort is still 6, and the GCP files are unchanged. Each of the five gets one `shadowed_grant` finding against `AdministratorAccess`; `EMP0430` gets none, because `IAMAdminScopedPolicy` is classed admin-level by name and leaves it with no narrow grant.
+
+| Id | Narrow policy held | Decision record | Probe outcome | Probe confidence | Counted as |
+|---|---|---|---|---|---|
+| `EMP0430` | none (`IAMAdminScopedPolicy`, admin-level by name) | no | `would_break` (probe only) | 0.0056 | not evaluated |
+| `EMP0431` | `ITSupportIAMReadOnly` | yes, 1 | `would_break` | 0.0083 | not positive |
+| `EMP0433` | `ITSupportIAMReadOnly` | yes, 1 | `would_break` | 0.0056 | not positive |
+| `EMP0434` | `ComplianceAuditReadOnly` | yes, 1 | `would_break` | 0.4222 | not positive |
+| `EMP0435` | `ComplianceAuditReadOnly` | yes, 1 | `safe` | 1.0 | false positive |
+| `EMP0495` | `ComplianceAuditReadOnly` | yes, 1 | `safe` | 1.0 | false positive |
+
+- The false-positive rate is 2 of 5 evaluated (0.4000), and `EMP0430` is not evaluated. Shadowed-type precision for AWS is 18 of 20 (0.9000): the 18 planted cases plus the 2 false positives.
+- The probe outcome and probe confidence columns come from one place in `eval_report.json`: `module_level_observation`, rows `per_identity`. That is the harness calling the simulation and the heuristic directly with a `"*"` removal candidate, not a read of the decision records. The report holds no per-decision confidence, so it does not show that the five decision records carry the same values. The confidence values were not derived separately.
+- The finding counts, which identities are positive, and the 2-of-5 and 18-of-20 figures were derived separately from the fixture data and the engine's rules, and agree with the report. For the six legit admins the safe or `would_break` outcomes were derived separately too, and agree with the probe outcome column.
+- Both numbers match the predictions written before the run (2 of 5 and 18 of 20).
+- `EMP0435` and `EMP0495` are positive because neither shows an admin action in the 180-day window (the proxy's known gap, see [Module-level probe](#module-level-probe-not-pipeline-output)). This does not show that they need no broad grant.
+- It is one run on synthetic data, with 5 evaluated members. GCP and route B (bringing admin-level holders with no narrow grant into engine scope) are dated future work for v2, not done: route B is planned and scoped on these measured results, and GCP needs an engine classification decision as well as a fixtures change, shipping together under one pin bump.
 
 The definitions are in `docs/ARCHITECTURE.md`, "Evaluation". The limits that go with these numbers are under [What the evaluation cannot show](#what-the-evaluation-cannot-show).
 
@@ -205,7 +227,7 @@ I'd rather list what isn't proven than let a passing test count imply it is.
 - **SELinux: no denial naming ciem-engine recorded, and no confinement claimed (2026-11-28 and 2026-11-29).** The host read Enforcing (2026-11-28). Checks after the triggered runs of 2026-11-28 found zero AVC or SECCOMP records naming ciem-engine (23 checks). On 2026-11-29 the check covering the daily logrotate run found records from other domains, none naming ciem-engine, and the checks over the forced rotation test and its two hand-started runs found zero AVC or SECCOMP records. That does not show that nothing was refused: `dontaudit` rules and address-family refusals leave no record. The first scheduled runs were not checked. No SELinux policy is shipped.
 - **A failed scheduled run notifies nobody, and a failed catch-up is not retried until the next slot.**
 - **Dependencies are not pinned**, apart from `identity-fixtures`. Two installs can resolve different versions.
-- **Test results are dated.** The last full run (2026-11-27) was `359 passed`.
+- **Test results are dated.** The last full run (2026-12-04, in the development working tree, not a clean checkout) was `360 passed`.
 - **This repo ships metrics, not dashboards.** No dashboard or alerting rules are tracked here.
 - **No MCP interface yet.** It is deferred to v2 (`docs/ARCHITECTURE.md`).
 - **AWS and GCP only.** Azure/Entra ID is not modeled.
@@ -213,11 +235,12 @@ I'd rather list what isn't proven than let a passing test count imply it is.
 ### What the evaluation cannot show
 
 - **No real-world accuracy claim.** All data is synthetic, generated for this project.
-- **Shadowed-type precision and both legit-cohort rates are not measurable.** The pipeline creates a shadowed candidate only after the detector fires, and on these fixtures no clean identity holds both an admin-level grant and a narrow grant as the engine classes them. So 0 of 173 clean AWS identities, 0 of 172 clean GCP human principals, 0 of 6 legit admins and 0 of 5 legit-broad principals have a decision record. Measuring shadowed-type precision needs such clean identities in `identity-fixtures`, with a new pin.
+- **GCP shadowed-type precision and the GCP legit-broad rate are not measurable.** The pipeline creates a shadowed candidate only after the detector fires, and on these fixtures no clean GCP identity holds both an admin-level grant and a narrow grant as the engine classes them. So 0 of 172 clean GCP human principals and 0 of 5 legit-broad principals have a decision record. Making them measurable is dated future work for v2: it needs an engine classification decision (the legit-broad role, `roles/iam.securityAdmin`, is not classed admin-level) and a fixtures change, and both ship under one pin bump. It is not done.
+- **AWS shadowed-type precision and the AWS legit-admin rate: the "not measurable" statement is superseded for AWS (2026-12-04).** At `0e8f170` it held: 0 of 173 clean AWS identities and 0 of 6 legit admins had a decision record. At `5cd28ea`, five of the six legit admins hold a narrow policy, 5 of 173 clean AWS identities have a decision record, and both quantities are measured: see [AWS legit-admin cohort](#aws-legit-admin-cohort-2026-12-04). The measurement covers 5 of the 6 admins (`EMP0430` has no record), is one run, and is on synthetic data. Route B, which brings admin-level holders that have no narrow grant into engine scope, is planned for v2 and scoped on these measured results. It is not done.
 - **No label is read at run time, but design inputs were chosen with labels in view:**
-  - (a) `IAMAdminScopedPolicy` and `SecurityToolingPolicy` are classed admin-level by name. This was chosen with the cohort split in view (`BUILD_LOG.md`, "Real Dataset Wired Into Effective-Permissions Tests", 2026-09-15), and it is why the AWS legit cohort has no decision record.
+  - (a) `IAMAdminScopedPolicy` and `SecurityToolingPolicy` are classed admin-level by name. This was chosen with the cohort split in view (`BUILD_LOG.md`, "Real Dataset Wired Into Effective-Permissions Tests", 2026-09-15). At `0e8f170` it was why the whole AWS legit cohort had no decision record (superseded 2026-12-04). At `5cd28ea` it still explains why `EMP0430`, the one cohort member that holds `IAMAdminScopedPolicy`, has none; the other five now hold `ITSupportIAMReadOnly` or `ComplianceAuditReadOnly`, which the engine does not class as admin-level, so they are evaluated. Which five are evaluated is set by the fixtures, not by an engine change.
   - (b) The `platform-admins` to `AdministratorAccess` link was taken from the prose of the answer key's notes. The fixture generator's source holds the same pair.
-  - (c) The AWS admin-tell actions equal the generator's planting set, and the GCP admin-tell methods are the generator's own object.
+  - (c) The AWS admin-tell actions equal the generator's planting set, and the GCP admin-tell methods are the generator's own object. The measured AWS false-positive rate (2 of 5 evaluated) is a result of this signal: `EMP0435` and `EMP0495` have no admin-tell event in the window.
   - (d) A design-time inspection with labels found one feature separating 22 of the 24 AWS wildcard candidates. No model was trained.
   - (e) There is no record of the heuristic formula being fitted, and what preceded the commit that created it is not recorded.
 - **GCP legit-broad principals are outside `gcp_shadowed_binding` by classification.** They hold `roles/iam.securityAdmin`, which is not classed admin-level.
@@ -229,14 +252,14 @@ I'd rather list what isn't proven than let a passing test count imply it is.
 
 #### Module-level probe (not pipeline output)
 
-The harness also calls the AWS simulation and heuristic directly, asking about removal of the broad grant for admin-level holders that have no narrow grant and therefore no decision record. Nothing here is recommended by a run, written to the audit log or counted in any rate above.
+The harness also calls the AWS simulation and heuristic directly, asking about removal of the broad grant for every AWS admin-level holder. Nothing here is recommended by a run, written to the audit log or counted in any rate above. As of 2026-12-04 the legit-admin row is no longer a group with no decision record: 5 of its 6 members have one (see [AWS legit-admin cohort](#aws-legit-admin-cohort-2026-12-04)), and the earlier description of that row as holders with no narrow grant and no record is superseded. The other row is still holders with no record.
 
-| Group | Holders | Safe | `would_break` |
-|---|---|---|---|
-| Legit-admin cohort | 6 | 2: `EMP0435` and `EMP0495`, confidence 1.0 | 4, confidence 0.0056 to 0.4222 |
-| Other admin-level holders | 13 | 12, confidence 1.0 | 1 |
+| Group | Holders | With a decision record | Safe | `would_break` |
+|---|---|---|---|---|
+| Legit-admin cohort | 6 | 5 | 2: `EMP0435` and `EMP0495`, confidence 1.0 | 4, confidence 0.0056 to 0.4222 |
+| Other admin-level holders | 13 | 0 | 12, confidence 1.0 | 1 |
 
-4 of the 6 legit admins score low. `EMP0435` and `EMP0495` score safe at 1.0 because no admin action of theirs falls in the activity window. In total 14 of 19 would pass the simulation gate under the probe. This is why admin-level holders with no narrow grant stay out of v1 pipeline scope; the scope decision is to be revisited with this evidence. There is no GCP equivalent to probe: none of the 5 legit-broad principals holds a wildcard permission.
+The holder counts, the safe and `would_break` counts and the confidence values in this table are the same as this README stated for the 2026-11-26 run; the "With a decision record" column is new. All of them come from the `module_level_observation` section of the eval report. The confidence values were not derived separately. For the six legit admins only, the safe or `would_break` outcomes were derived separately from the fixture data and agree; the 13 other holders' outcomes were not derived separately. 4 of the 6 legit admins score low. `EMP0435` and `EMP0495` score safe at 1.0 because no admin action of theirs falls in the activity window. In total 14 of 19 would pass the simulation gate under the probe. This is why admin-level holders with no narrow grant stay out of v1 pipeline scope; the scope decision (route B) is planned for v2 on the evidence now measured. There is no GCP equivalent to probe: none of the 5 legit-broad principals holds a wildcard permission.
 
 ---
 
@@ -295,7 +318,7 @@ The file is created with mode 0600. A run fails if it cannot write the log, incl
 
 A systemd timer for each cloud runs `ciem-engine run --cloud aws|gcp --all` daily at 06:20 UTC. **Every run is over synthetic fixtures: this demonstrates a deployment pattern (service and timer, environment file, audit log, Pushgateway, failure signal) and produces no real findings.** A run that succeeds does not mean "clean"; a missing record means "not evaluated".
 
-Status (2026-11-29): installed and run under systemd on one development host, and the timers left disabled. Shown there on 2026-11-27 and 2026-11-28: manual and timer-started runs, three kinds of induced failure with the failure handler, catch-up by stamp backdating, and uninstall and reinstall. Shown on 2026-11-29: the daily logrotate run at 00:02:59 EST was a correct no-op, and a forced test with the size threshold set to 1 byte rotated the live audit logs under the system logrotate service, after which each cloud's service ran once by hand and wrote to the new file. At the end of that test each live audit log held one run; the earlier runs are in the `.1` files.
+Status (2026-12-01): installed and run under systemd on one development host. The timers were left disabled on 2026-11-29 and enabled on 2026-11-30 (10:25 EST). Shown there on 2026-11-27 and 2026-11-28: manual and timer-started runs, three kinds of induced failure with the failure handler, catch-up by stamp backdating, and uninstall and reinstall. Shown on 2026-11-29: the daily logrotate run at 00:02:59 EST was a correct no-op, and a forced test with the size threshold set to 1 byte rotated the live audit logs under the system logrotate service, after which each cloud's service ran once by hand and wrote to the new file. At the end of that test each live audit log held one run; the earlier runs are in the `.1` files. Shown on 2026-12-01: the first scheduled runs after the timers were enabled. The aws timer fired at 01:23:37 EST and the gcp timer at 01:24:23 EST, each once and inside its 06:20 to 06:25 UTC window, with no catch-up run; each service finished successfully in about one second; each live audit log gained one run (33 lines for aws, 76 for gcp); the failure logs stayed empty and the failure handler did not start.
 
 The unit fails if the run fails, if the audit log does not hold exactly one complete new run, or if no push newer than the start reaches the gateway. A failure is written to the journal and to a file by a handler that runs on the system Python, outside the run's virtual environment; nobody is notified. A failed unit can still hold a complete audit record. In the failure record, go by `service_result`: a failed post-check shows `service_result` `exit-code` with `exit_status` `"0"`.
 
@@ -320,7 +343,7 @@ It is private for now while its data goes through a pre-release review, and is p
 ## Verification
 
 ```bash
-# Full test suite: 359 tests (needs the private dependency above)
+# Full test suite: 360 tests (needs the private dependency above)
 source venv/bin/activate && pytest tests/ -q
 
 # Count the tests without running them
@@ -330,7 +353,7 @@ pytest --collect-only -q | tail -n 1
 python scripts/ingest_demo.py
 ```
 
-Last full run (2026-11-27): `359 passed`.
+Last full run (2026-12-04, in the development working tree, not a clean checkout): `360 passed`.
 
 Some tests of the deploy files need tools such as `logrotate`, or a non-root user; without them they are skipped and the reason is printed.
 
@@ -356,7 +379,7 @@ ciem-engine/
 │   └── observability/               # metrics (Prometheus, best-effort push), audit (JSON Lines)
 ├── scripts/
 │   └── ingest_demo.py               # Real counts through ciem_engine.ingestion
-├── tests/                           # 359 tests in 16 files: ingestion, effective permissions
+├── tests/                           # 360 tests in 16 files: ingestion, effective permissions
 │                                    # (AWS, GCP), simulation (AWS, GCP), scoring (AWS, GCP),
 │                                    # MIG correlation, real-bridge correlation, pipeline, CLI,
 │                                    # audit log, evaluation (scoring, harness), scheduled runs

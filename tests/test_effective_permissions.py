@@ -25,6 +25,20 @@ from ciem_engine.findings import detect_shadowed_grants
 from ciem_engine.ingestion import GROUP_POLICIES, build_identities, ingest_from_fixtures
 from ciem_engine.models import Cloud, Effect, Grant, Identity, PolicyStatement
 
+# From the identity-fixtures roster at the 5cd28ea pin: five of the six legit
+# AWS admins hold platform-admins plus one narrow direct policy. EMP0430 holds
+# platform-admins plus IAMAdminScopedPolicy, which the adapter treats as
+# admin-level by name, so EMP0430 has no narrow grant to shadow.
+LEGIT_ADMINS_WITH_NARROW_POLICY = {"EMP0431", "EMP0433", "EMP0434", "EMP0435", "EMP0495"}
+EXPECTED_NARROW_SOURCE = {
+    "EMP0430": [],
+    "EMP0431": ["ITSupportIAMReadOnly"],
+    "EMP0433": ["ITSupportIAMReadOnly"],
+    "EMP0434": ["ComplianceAuditReadOnly"],
+    "EMP0435": ["ComplianceAuditReadOnly"],
+    "EMP0495": ["ComplianceAuditReadOnly"],
+}
+
 
 @pytest.fixture(scope="module")
 def real_identities() -> dict[str, Identity]:
@@ -111,7 +125,7 @@ def test_explicit_deny_overrides_allow_for_same_action_and_resource():
     assert denied_pair == []
 
 
-def test_all_18_shadow_permission_cases_are_detected_and_only_those(
+def test_all_18_shadow_permission_cases_and_the_5_narrow_policy_legit_admins_are_the_only_flagged_identities(
     real_identities, shadow_permission_ids
 ):
     # Acceptance target from docs/ARCHITECTURE.md non-negotiable #1: all
@@ -144,26 +158,47 @@ def test_all_18_shadow_permission_cases_are_detected_and_only_those(
 
     # "and only those" -- across the entire real roster (not just the
     # known platform-admins cohort), nobody outside the 18 planted
-    # shadow_permission identities should ever produce a finding.
+    # shadow_permission identities and the 5 legit admins who hold a narrow
+    # direct policy (LEGIT_ADMINS_WITH_NARROW_POLICY) should ever produce a
+    # finding.
     all_flagged_ids = {
         employee_id
         for employee_id, identity in real_identities.items()
         if detect_shadowed_grants(compute_effective_permissions(identity, GROUP_POLICIES))
     }
-    assert all_flagged_ids == shadow_permission_ids
+    assert all_flagged_ids == shadow_permission_ids | LEGIT_ADMINS_WITH_NARROW_POLICY
 
 
-def test_legit_admin_cohort_produces_no_shadowed_grant_findings(
+def test_legit_admin_cohort_findings_name_only_a_held_narrow_direct_grant(
     real_identities, legit_admin_cohort_ids
 ):
-    # This cohort exists in identity-fixtures specifically to catch an
-    # overly aggressive detector: they also hold platform-admins
-    # membership, so a detector that flags on group membership alone
-    # (rather than on a genuinely narrow, non-admin direct grant) would
-    # wrongly flag them too.
+    # This cohort exists in identity-fixtures to probe the detector: they
+    # hold platform-admins membership, so a detector that flags on group
+    # membership alone would flag all six. At the 5cd28ea pin five of them
+    # also hold one narrow direct policy, so each of those five is flagged
+    # on that policy and on nothing else. EMP0430 holds no narrow grant and
+    # is not flagged.
     assert len(legit_admin_cohort_ids) == 6
+    assert legit_admin_cohort_ids == LEGIT_ADMINS_WITH_NARROW_POLICY | {"EMP0430"}
 
     for employee_id in legit_admin_cohort_ids:
         eps = compute_effective_permissions(real_identities[employee_id], GROUP_POLICIES)
         findings = detect_shadowed_grants(eps)
-        assert findings == [], f"{employee_id} (legit admin cohort) should not be flagged"
+        assert [f.narrow_grant_source for f in findings] == EXPECTED_NARROW_SOURCE[employee_id], (
+            f"{employee_id} (legit admin cohort) should be flagged only on a held narrow direct grant"
+        )
+
+
+def test_legit_admin_cohort_shadowed_finding_counts(real_identities):
+    # Each of the five legit admins that hold a narrow direct policy
+    # produces exactly one shadowed finding, against AdministratorAccess.
+    # EMP0430 produces none.
+    for employee_id in sorted(LEGIT_ADMINS_WITH_NARROW_POLICY):
+        eps = compute_effective_permissions(real_identities[employee_id], GROUP_POLICIES)
+        findings = detect_shadowed_grants(eps)
+        assert len(findings) == 1, f"{employee_id} should produce exactly one shadowed finding"
+        assert findings[0].identity_id == employee_id
+        assert findings[0].broad_grant_source == "AdministratorAccess"
+
+    eps = compute_effective_permissions(real_identities["EMP0430"], GROUP_POLICIES)
+    assert detect_shadowed_grants(eps) == []

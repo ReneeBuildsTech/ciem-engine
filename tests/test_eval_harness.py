@@ -271,8 +271,17 @@ def test_module_level_observation_writes_no_audit_record(population, monkeypatch
         ("other admin-level holders with no decision record", 13),
     ]
     recorded = {r["identity_id"] for r in decisions if r["cloud"] == "aws"}
-    observed = {i["identity_id"] for row in section["rows"] for i in row["per_identity"]}
-    assert not observed & recorded
+    rows = {r["row"]: r for r in section["rows"]}
+    legit_row = rows["legit-admin cohort"]
+    other_row = rows["other admin-level holders with no decision record"]
+    legit_ids = {i["identity_id"] for i in legit_row["per_identity"]}
+    other_ids = {i["identity_id"] for i in other_row["per_identity"]}
+    # Five of the six legit admins hold a narrow policy and so have decision
+    # records; EMP0430 does not.
+    assert legit_row["with_decision_record"] == 5
+    assert legit_ids & recorded == {"EMP0431", "EMP0433", "EMP0434", "EMP0435", "EMP0495"}
+    assert other_row["with_decision_record"] == 0
+    assert not other_ids & recorded
 
 
 def test_module_level_observation_enters_no_rate(population, monkeypatch, report):

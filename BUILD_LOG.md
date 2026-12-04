@@ -1,5 +1,148 @@
 # Build Log -- ciem-engine
 
+## identity-fixtures pin bumped to 5cd28ea; legit AWS admins measured (2026-12-04)
+
+### What changed
+
+- Pin bump: `identity-fixtures` 0e8f170 -> 5cd28ea (chain d757e75, 8e665a6,
+  5cd28ea), in `pyproject.toml` line 14 and `docs/ARCHITECTURE.md` line 559.
+- Data change behind it: five of the six legit AWS admins (EMP0431, EMP0433,
+  EMP0434, EMP0435, EMP0495) now hold `platform-admins` plus one narrow
+  policy. EMP0431 and EMP0433 hold `ITSupportIAMReadOnly`; EMP0434, EMP0435
+  and EMP0495 hold `ComplianceAuditReadOnly`. EMP0430 is unchanged
+  (`platform-admins` plus `IAMAdminScopedPolicy`, admin-level by name). The
+  cohort is still 6. The GCP files are unchanged.
+- One eval run was made at the new pin on 2026-12-04, with no tuning, and was
+  not repeated.
+- Tests: four existing tests updated, one added (359 -> 360 tests). Every
+  changed assertion is listed under Tests.
+- Docs: `README.md` (evaluation results, the AWS legit-admin cohort table,
+  the module-level probe table, the "not measurable" statements, the design
+  input list, test counts) and `docs/ARCHITECTURE.md` (a dated superseded
+  paragraph on the AWS cohort, the count of admin-level holders with no
+  record, the module-level probe description), plus this entry.
+
+### Measured
+
+Predictions were made before anything was measured. The numbers below were
+also derived independently from the fixture data and the engine's documented
+rules (policies held, findings, which of the identities with findings
+simulate safe), before they were compared with the eval output. They agree
+everywhere. The 13 other admin-level holders were not derived separately.
+
+| Quantity | Predicted | Measured |
+|---|---|---|
+| AWS legit-cohort false-positive rate | 2 of 5 evaluated | 2 of 5 (0.4000) |
+| Shadowed-type precision (AWS) | 18 of 20 | 18 of 20 (0.9000) |
+
+- The false-positive rate is 2 of 5 evaluated. EMP0430 is not evaluated: it
+  has no narrow grant, so it has no decision record. The two false positives
+  are EMP0435 and EMP0495, which have no admin-tell event in the window.
+- Also measured: 36 AWS decision records on 23 identities (31 on the 18
+  planted cases, 5 on the cohort); recall 18/18; 14 of 37 AWS admin-level
+  holders without a record (19 of 37 before).
+- Each of EMP0431, EMP0433, EMP0434, EMP0435 and EMP0495 gets one shadowed
+  finding; EMP0430 gets none. EMP0431, EMP0433 and EMP0434 simulate
+  would_break; EMP0435 and EMP0495 simulate safe.
+- Probe confidence values (EMP0430 0.0056, EMP0431 0.0083, EMP0433 0.0056,
+  EMP0434 0.4222, EMP0435 and EMP0495 1.0) come from the module-level
+  observation section of the eval report, where the harness calls the
+  heuristic directly. The report holds no per-decision confidence, so it does
+  not show that the decision records carry the same values. They were not
+  derived separately.
+- Report hashes (first 12 hex characters of the sha256, from the run record):
+  `eval_report.json` 7a2046afe842; `eval_report.md` 12f03b3e535c. They
+  differ from the earlier recorded hashes (c7ac446b... and b25d6900...)
+  because the data changed.
+
+### Tests
+
+- `tests/test_audit.py`, `test_one_record_per_returned_finding`, parameter
+  `(Cloud.AWS, 31, 243)` -> `(Cloud.AWS, 36, 243)` (test id `aws-31-243` ->
+  `aws-36-243`). Reason: the 5 cohort admins add 5 findings to the 31 on the
+  planted cases. The 243 evaluated identities and the GCP row do not move.
+- `tests/test_effective_permissions.py`, renamed
+  `test_all_18_shadow_permission_cases_are_detected_and_only_those` ->
+  `test_all_18_shadow_permission_cases_and_the_5_narrow_policy_legit_admins_are_the_only_flagged_identities`.
+  Assertion `all_flagged_ids == shadow_permission_ids` ->
+  `all_flagged_ids == shadow_permission_ids | LEGIT_ADMINS_WITH_NARROW_POLICY`
+  with the constant being exactly EMP0431, EMP0433, EMP0434, EMP0435 and
+  EMP0495.
+  Reason: those five now hold a narrow policy and produce a finding.
+- `tests/test_effective_permissions.py`, renamed
+  `test_legit_admin_cohort_produces_no_shadowed_grant_findings` ->
+  `test_legit_admin_cohort_findings_name_only_a_held_narrow_direct_grant`.
+  The six-member check stays, and an exact id check is added
+  (`legit_admin_cohort_ids` equals the five plus EMP0430). In the loop over
+  all six, `findings == []` -> the finding narrow sources equal an exact
+  per-id list (EMP0430 none; EMP0431 and EMP0433 `ITSupportIAMReadOnly`;
+  EMP0434, EMP0435 and EMP0495 `ComplianceAuditReadOnly`). Reason: "no
+  findings" no longer describes the data; "flagged on a held narrow grant
+  and not on group membership alone" does.
+- `tests/test_eval_harness.py`,
+  `test_module_level_observation_writes_no_audit_record`:
+  `assert not observed & recorded` -> four exact asserts: the legit row's
+  `with_decision_record == 5`; legit-row ids that have a record are exactly
+  EMP0431, EMP0433, EMP0434, EMP0435, EMP0495; the other row's
+  `with_decision_record == 0`; and (kept) no other-row id has a record.
+  Reason: five legit admins now have records. The before/after audit-log
+  byte check in that test is unchanged.
+- New test, in `tests/test_effective_permissions.py`:
+  `test_legit_admin_cohort_shadowed_finding_counts`. Each of EMP0431,
+  EMP0433, EMP0434, EMP0435 and EMP0495 produces exactly one shadowed
+  finding against `AdministratorAccess`; EMP0430 produces none.
+- No assertion was removed without a replacement, no range was widened, and
+  no test was skipped or marked as expected to fail. Full suite in the
+  development working tree: 360 passed.
+
+### Supersedes
+
+- Older entries that say the legit AWS cohort could not be measured, that its
+  false-positive rate was 0 of 6 by construction, or that shadowed-type
+  precision had no clean AWS identity, are left as written. They describe the
+  state before 2026-12-04 (identity-fixtures 0e8f170) and are superseded for
+  AWS.
+- The README statements that said so are reworded as superseded for AWS.
+  `docs/ARCHITECTURE.md` keeps its two earlier paragraphs on the AWS cohort
+  and adds a dated superseded paragraph after them; its count of holders with
+  no record and its probe description carry dated notes.
+- The GCP statements are not superseded.
+
+### Not proven
+
+- A clean-checkout re-run has not been done. The 360 passed above is from
+  the development working tree, not from a clean checkout.
+- The rate rests on 5 evaluated members, one run, and synthetic data. It
+  does not predict accuracy on real accounts.
+- The two false positives come from one proxy: admin-tell events in the
+  180-day window. It does not show that EMP0435 and EMP0495 need no broad
+  grant.
+- Which five admins are evaluated is set by the fixtures, not by the engine:
+  the engine classes the two new policies as narrow because they are not in
+  its admin-adjacent list, and the dataset holds no policy content to check
+  that against.
+- The harness row labelled "legit-admin cohort" in the module-level
+  observation is described as holders with no decision record. Five of its
+  six members now have one. The label was not changed, so the row now
+  overlaps the decision records for those five.
+- GCP and route B (admin-level holders with no narrow grant) are dated
+  future work for v2, not done. Route B is planned and scoped on these
+  measured results. GCP needs an engine classification decision (its
+  legit-broad role is not classed admin-level) and a fixtures change, and
+  both ship under one pin bump.
+
+### Explicitly not touched
+
+- Engine code, scoring, thresholds, and the GCP files.
+- The docstring in `src/ciem_engine/ingestion/aws_grants.py` is stale: it
+  says the 6-person cohort holds `IAMAdminScopedPolicy` and
+  `SecurityToolingPolicy`. At 5cd28ea only EMP0430 of the cohort holds one
+  of them. The code is unchanged, and the name-based classification still
+  holds for the 13 other admin-level holders.
+- `identity-fixtures`, the eval run record and its two reports.
+- The VM and the installed timers: they stay on the old pin and are not
+  restaged.
+
 ## Canvas infrastructure removed to cut cost (2026-12-02)
 
 Docs-only entry; no code changed. Verified live on 2026-12-02:
@@ -23,6 +166,41 @@ Older entries below that say "Domain `InService`", "auto-shutdown Lambda
 `Active`" or "no cost incurred" describe the earlier state, as of their own
 dates, and are superseded by this entry for the present state. They are left
 as written.
+
+## Scheduled runs: timers enabled, first scheduled runs (2026-11-30 and 2026-12-01)
+
+### What happened
+
+- 2026-11-30, 10:25 EST: the owner enabled both timers (aws and gcp) on the
+  development host. They had been left disabled at the end of the proof window
+  on 2026-11-29.
+- 2026-12-01: the first scheduled runs after enabling. The aws timer fired at
+  01:23:37 EST and the gcp timer at 01:24:23 EST, each once and inside its
+  06:20 to 06:25 UTC window, with no catch-up run. Each service finished
+  successfully in about one second. Each live audit log gained one run (33
+  lines for aws, 76 for gcp). The failure logs stayed empty and the failure
+  handler did not start.
+- Read from a read-only look on 2026-12-01 at 12:38 EST, which changed nothing
+  on the host.
+
+### Supersedes (the older entries are left as written)
+
+- The entry below, "Scheduled runs: live proof under systemd (2026-11-27 to
+  2026-11-29)", says the timers were left disabled and that enabling them was
+  the owner's open decision. That was the state on 2026-11-29; the timers have
+  been enabled since 2026-11-30.
+
+### Not proven
+
+- Catch-up after a missed run (Persistent=true) is still shown only by the
+  stamp backdating tests of 2026-11-27 and 2026-11-28. The runs of 2026-12-01
+  were ordinary firings, so they do not show it, and a real power-off or a VM
+  pause and resume has not been tried.
+
+### Explicitly not touched
+
+- The timer and service units were not edited or reinstalled; the host stays
+  as it was.
 
 ## Scheduled runs: live proof under systemd (2026-11-27 to 2026-11-29)
 
