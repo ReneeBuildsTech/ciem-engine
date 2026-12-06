@@ -1,5 +1,5 @@
 """
-fixtures_source.py -- the real ingestion boundary for v0.1: pulls
+fixtures_source.py -- the real ingestion boundary for v1: pulls
 identities, the identity-map reconciliation table, and activity events
 from the identity-fixtures package.
 

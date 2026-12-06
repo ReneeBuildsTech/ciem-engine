@@ -10,7 +10,7 @@
 
 Over-permissioned cloud access rarely comes from one bad policy. It comes from the *sum* of many: a few attached policies, a few group memberships, a broad grant sitting on top of a narrow one, a service-account key nobody uses. ciem-engine is a least-privilege recommendation engine for cloud IAM, a small cloud security tool aimed at that sum. It computes **effective** permissions per identity (the union of every attached policy and every group membership, not single-policy evaluation), compares them against activity, and produces confidence-scored, safely-simulated recommendations for tightening access.
 
-**Status: v0.1, a working pipeline on fixture data.** It runs end to end against the synthetic data in `identity-fixtures` and reads fixture data only. It does not call a live AWS or GCP account.
+**Status: v1, a working pipeline on fixture data.** It runs end to end against the synthetic data in `identity-fixtures` and reads fixture data only. It does not call a live AWS or GCP account. What v1 leaves undone is listed under [Known Limitations](#known-limitations) and in `docs/ARCHITECTURE.md`, "What v1 does not prove"; route B and the GCP legit-broad cohort are planned for v2.
 
 **Scope:** AWS and GCP (`Cloud` has two members). Azure/Entra ID is not modeled.
 
@@ -89,7 +89,7 @@ The five numbered stages are the "5 non-negotiables" in `docs/ARCHITECTURE.md`: 
 
 - **Models** (`src/ciem_engine/models.py`) — the cloud-agnostic data model the rest of the engine uses: `Cloud` (`AWS`, `GCP`), `Effect` (`ALLOW`, `DENY`), `PolicyStatement`, `Grant`, `Identity`, `EffectivePermission`, `EffectivePermissionSet` and `ShadowedGrantFinding`.
 - **Hierarchy** (`hierarchy.py`) — generic ancestor-walking over a resource hierarchy, used by the GCP computation.
-- **Ingestion** (`ingestion/`) — `fixtures_source.py` is the real ingestion boundary for v0.1 (`ingest_from_fixtures`, `ingest_gcp_from_fixtures`); `aws_grants.py` and `gcp_grants.py` adapt `identity-fixtures`' roster and real GCP IAM bindings into `Identity` objects.
+- **Ingestion** (`ingestion/`) — `fixtures_source.py` is the real ingestion boundary for v1 (`ingest_from_fixtures`, `ingest_gcp_from_fixtures`); `aws_grants.py` and `gcp_grants.py` adapt `identity-fixtures`' roster and real GCP IAM bindings into `Identity` objects.
 - **Effective permissions** (`effective_permissions/`) — `compute.py` resolves grants and computes the union for AWS; `gcp_compute.py` does the same with GCP's hierarchy (`covered_projects`).
 - **Findings** (`findings/`) — `types.py` defines `FindingType` and `Finding`; `shadowed.py` and `gcp_shadowed.py` detect shadowed grants and bindings.
 - **Safe-simulation** (`simulation/`) — `simulate_tightened_policy` (AWS) and `simulate_gcp_tightened_binding` (GCP) test the effect of tightening a policy or binding.
@@ -389,7 +389,7 @@ ciem-engine/
 ├── infra/
 │   └── canvas-auto-shutdown/        # SageMaker Canvas idle auto-shutdown (deploy.sh, its own README)
 ├── docs/
-│   └── ARCHITECTURE.md              # Design: the 5 non-negotiables, CLI, audit log, what v0.1 proves
+│   └── ARCHITECTURE.md              # Design: the 5 non-negotiables, CLI, audit log, what v1 proves and does not prove
 ├── BUILD_LOG.md                     # Chronological build history
 ├── CLAUDE.md                        # Project instructions and conventions
 ├── pyproject.toml                   # Packaging, dependencies, the identity-fixtures pin

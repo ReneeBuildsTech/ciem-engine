@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ciem-engine"
-version = "0.1.0"
+version = "1.0.0"
 description = "Least-privilege recommendation engine for cloud IAM -- effective-permission computation, safe-simulation, and confidence-scored recommendations. Platform sibling to multicloud-identity-governance."
 readme = "README.md"
 requires-python = ">=3.11"

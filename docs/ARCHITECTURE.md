@@ -1,4 +1,4 @@
-# Architecture (v0.1 -- pipeline built on fixture data; Canvas-model scoring deliberately not trained)
+# Architecture (v1 -- pipeline built on fixture data; Canvas-model scoring deliberately not trained)
 
 ciem-engine is a least-privilege recommendation engine for cloud IAM: it
 ingests identity/permission/activity data, computes **effective**
@@ -591,7 +591,7 @@ isn't a detection result.
 The metrics below are aggregates. The record of each individual
 recommendation is separate: see "Per-decision audit log".
 
-`ciem_engine/observability/metrics.py` -- registered since v0.1. Four
+`ciem_engine/observability/metrics.py` -- registered since the first build. Four
 metrics: `ciem_recommendations_generated_total`,
 `ciem_recommendation_confidence`, `ciem_simulation_outcomes_total`
 (simulated-safe rate = `safe / (safe + would_break)`),
@@ -1526,9 +1526,9 @@ Structure deliberately doesn't preclude these; none are built yet:
 - **SageMaker Role Manager**: using ciem-engine on itself, once it's real
   -- auditing whatever IAM roles get generated for the Canvas
   training/inference pipeline. A genuine dogfooding opportunity, not
-  scoped for v0.1.
+  scoped for v1.
 
-## What v0.1 actually proves
+## What v1 actually proves
 
 `scripts/ingest_demo.py` pulls real data through
 `ciem_engine.ingestion.ingest_from_fixtures()` and prints real numbers
@@ -1541,3 +1541,14 @@ built; see `BUILD_LOG.md` for each session. The one piece still structure-only i
 `scoring/model.py::score_with_model`, which raises `NotImplementedError`
 because no Canvas model was trained (investigated for AWS and GCP, see
 `BUILD_LOG.md`).
+
+## What v1 does not prove
+
+- Everything above runs on the synthetic data in identity-fixtures. No
+  live AWS or GCP account has been analyzed, and no run against a real
+  account has been done.
+- The Grafana dashboard for these metrics has not been applied to a live
+  cluster: re-running its Ansible playbook is not done (see the Grafana
+  discussion above).
+- Route B (bringing admin-level holders with no narrow grant into engine
+  scope) and the GCP legit-broad cohort are planned for v2, not done.

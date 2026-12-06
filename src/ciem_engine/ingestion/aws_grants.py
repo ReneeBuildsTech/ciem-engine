@@ -6,7 +6,7 @@ identity-fixtures models AWS policies and groups as opaque NAMES only
 (roster.csv's `aws_iam_groups` / `aws_iam_policies` columns) -- it never
 defines the actual IAM statement content (actions/resources) behind any
 of those names, in the public loader API, the shipped data, or the
-internal generator source. Two deliberate interpretation calls were made
+internal generator source. Three deliberate interpretation calls were made
 here rather than inventing a fabricated policy catalog:
 
 1. **Policy name as the action token.** Each named direct policy becomes
