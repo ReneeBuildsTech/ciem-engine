@@ -1,5 +1,60 @@
 # Build Log -- ciem-engine
 
+## v0.1 relabeled as v1; what v1 does not prove (2026-12-07)
+
+### What changed
+
+- This entry records the commit titled 'Relabel v0.1 as v1 and state what v1
+  does not prove', made and pushed on 2026-12-06. That commit did not touch
+  this file. The entry is added afterwards, as its own commit, because every
+  session that changes code updates BUILD_LOG.md (see CLAUDE.md).
+- The label: the build that had been called v0.1 is now called v1.
+  README.md (the status line, the ingestion-boundary sentence and the line on
+  what the build proves), docs/ARCHITECTURE.md (the title line, one 'since
+  v0.1' phrase that now reads 'since the first build', a scope sentence and
+  the heading 'What v1 actually proves') and the docstrings in config.py and
+  ingestion/fixtures_source.py say v1.
+- Version: `pyproject.toml` and `src/ciem_engine/__init__.py` 0.1.0 -> 1.0.0.
+- A count fixed: the docstring in `ingestion/aws_grants.py` said two
+  deliberate interpretation calls and lists three. It now says three.
+- New text: `docs/ARCHITECTURE.md` ends with a section 'What v1 does not
+  prove' (11 lines), and the README status line points to it.
+- Seven files, 23 insertions and 12 deletions. The source changes are the
+  version string and three docstrings; no test and no deploy file changed.
+
+### Measured
+
+- Clean checkout at the relabel commit (fresh clone, fresh virtual
+  environment, install without the cache, identity-fixtures at its pinned
+  commit, pip check clean): 360 tests passed, none skipped or deselected.
+- Both eval reports hash to the same values as in the 2026-12-04 run (see
+  that entry), so the relabel left the eval output unchanged.
+
+### Supersedes (the older entries are left as written)
+
+- Entries below that say v0.1 describe the build that is now called v1, and
+  stay as written.
+- Two source docstrings (`findings/types.py`, `correlation/mig_correlation.py`)
+  still say v0.1. They describe the early version, so they are kept.
+
+### Not proven
+
+- Everything runs on the synthetic data in identity-fixtures. No live AWS or
+  GCP account has been analyzed, and no run against a real account has been
+  done. v1 labels the build as measured here, not a claim about a live
+  account.
+- The Grafana dashboard for these metrics has not been applied to a live
+  cluster: re-running its Ansible playbook is not done.
+- Route B (bringing admin-level holders with no narrow grant into engine
+  scope) and the GCP legit-broad cohort are planned for v2, not done.
+
+### Explicitly not touched
+
+- `tests/` and `deploy/` (identical before and after the relabel), the
+  identity-fixtures pin and the eval output.
+- Every earlier entry in this file.
+- No tag and no release was made for v1.
+
 ## identity-fixtures pin bumped to 5cd28ea; legit AWS admins measured (2026-12-04)
 
 ### What changed
