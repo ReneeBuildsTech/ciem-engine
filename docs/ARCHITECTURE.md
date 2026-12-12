@@ -584,7 +584,13 @@ isn't a detection result.
 `python -m pytest tests/test_real_bridge_correlation.py -q` ->
 `8 passed`. Full suite: `python -m pytest tests/ -q` -> `73 passed`
 (65 prior + 8 new), zero regressions. `pyproject.toml` pins
-`identity-fixtures` to commit `5cd28ea`.
+`identity-fixtures` to commit `d693da4`.
+
+Commit hashes in dated entries: the history of `identity-fixtures` was
+rewritten on 2026-12-12, before publication, so commit hashes cited in
+dated entries here refer to its earlier history and do not resolve in
+the public repository. `5cd28ea` corresponds to `58b95fb` (identical
+`src/`). `0e8f170` corresponds to `0c49602` (identical `src/`).
 
 ### 5. Observability parity from the start
 
@@ -1533,7 +1539,7 @@ Structure deliberately doesn't preclude these; none are built yet:
 `scripts/ingest_demo.py` pulls real data through
 `ciem_engine.ingestion.ingest_from_fixtures()` and prints real numbers
 (500 identities, ~75k activity events, etc.) -- the dependency on
-identity-fixtures (a private repository) works end to end. That was the
+identity-fixtures works end to end. That was the
 first scaffold. Since then effective-permissions computation, shadowed-
 grant and shadowed-binding detection, safe-simulation, heuristic scoring,
 MIG correlation, the pipeline, the CLI and the evaluation harness have been

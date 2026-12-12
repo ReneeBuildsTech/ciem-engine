@@ -11,7 +11,7 @@ requires-python = ">=3.11"
 license = { text = "MIT" }
 authors = [{ name = "ReneeBuildsTech" }]
 dependencies = [
-    "identity-fixtures @ git+https://github.com/ReneeBuildsTech/identity-fixtures.git@5cd28ea571d422911efffc34d458423223599178",
+    "identity-fixtures @ git+https://github.com/ReneeBuildsTech/identity-fixtures.git@d693da4fceff7be19fd75d9d51fadf9165a8a5d5",
     "pandas>=2.0",
     "pyarrow>=14.0",
     "prometheus_client>=0.20",

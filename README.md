@@ -49,7 +49,7 @@ There's no standalone threat model document for ciem-engine. This section is dra
 
 ```
 ┌──────────────────────────────────────────────────────────────────────┐
-│  identity-fixtures (private dependency, pinned by commit)            │
+│  identity-fixtures (public dependency, pinned by commit)             │
 │  identities · identity map · ~75k CloudTrail-style events · GCP IAM  │
 └───────────────────────────────┬──────────────────────────────────────┘
                                 ▼
@@ -110,7 +110,7 @@ The five numbered stages are the "5 non-negotiables" in `docs/ARCHITECTURE.md`: 
 |---|---|---|
 | Language | Python 3.11+ | `requires-python = ">=3.11"` |
 | Data handling | pandas, pyarrow | the activity events are tabular data |
-| Fixture data | `identity-fixtures` (private), pinned by commit in `pyproject.toml` | one shared synthetic dataset for ciem-engine and its siblings; the pin keeps the tests reproducible |
+| Fixture data | `identity-fixtures`, pinned by commit in `pyproject.toml` | one shared synthetic dataset for ciem-engine and its siblings; the pin keeps the tests reproducible |
 | Observability | `prometheus_client`, Pushgateway | metrics pushed best-effort, so a metrics outage cannot fail a run (still true of the engine; superseded for [scheduled runs](#scheduled-runs), where the unit fails) |
 | Scheduling | systemd service and timer, logrotate | a deployment pattern for a daily run; optional |
 | CLI | `argparse` | `ciem-engine run` and `ciem-engine eval`, thin wrappers over `run_pipeline()` and the evaluation harness |
@@ -131,7 +131,7 @@ There's no formal compliance-framework mapping for ciem-engine. These are the co
 | Hybrid, not blended, scoring | The explainable heuristic is always present and the model half is kept separate. A disagreement between the two is meant to be surfaced for human review, not resolved automatically; a metric exists for it, and nothing emits it until the model half is trained | `scoring/heuristic.py`, `model.py`, `observability/metrics.py` |
 | Shadowed access kept as its own category | A shadowed grant or binding is its own finding type; its confidence is for removing the broad grant, not for whether the narrow permission is used | `findings/shadowed.py`, `gcp_shadowed.py` |
 | No live-account access | Ingestion reads packaged fixture data; the pipeline makes no AWS or GCP calls | `ingestion/fixtures_source.py` |
-| Pinned dependency | The private `identity-fixtures` dependency is pinned to one commit | `pyproject.toml` |
+| Pinned dependency | The `identity-fixtures` dependency is pinned to one commit | `pyproject.toml` |
 | Observability parity | Four Prometheus metrics defined from the start; a run records three of them | `observability/metrics.py` |
 | Per-decision audit trail | One record per returned finding, file created 0600, no names or activity events; a run that cannot be recorded returns nothing | `observability/audit.py` |
 | Labels kept out of the run | No label is read at run time of detection: the evaluation harness loads labels after both clouds' runs have finished, through one module | `evaluation/ground_truth.py`, `harness.py` |
@@ -219,7 +219,6 @@ I'd rather list what isn't proven than let a passing test count imply it is.
 - **MIG correlation is tested with synthetic MIG findings.** The join logic is real and runs through `identity-fixtures`' real identity bridge, but MIG has not produced a real finding for its lab identities, so the findings in `tests/test_mig_correlation.py` are synthetic.
 - **Simulation is scoped to what the fixture data can verify.** It does not claim to prove a change is safe in a live account. Where a candidate can't be verified, `verified_safe` and `confidence` stay unset rather than guessed.
 - **A run checks bounded candidates, not everything.** It does not scan every narrow grant for `unused_permission_candidate`: which candidates are worth surfacing for an arbitrary identity isn't built yet. The per-candidate simulation and scoring functions exist and are tested; the pipeline simulates the broad grant behind each shadowed finding, and the permissions of each GCP service account's own role.
-- **The data is private for now.** `identity-fixtures` is a private repository, so install, the ingestion demo, the evaluation and the test suite need read access to it, and the figures quoted here (about 75k activity events, 18 planted `shadow_permission` cases, the evaluation results) can't be reproduced without it. It is planned to be released separately; until then, outsiders cannot install a fresh clone. See [Private dependency](#private-dependency).
 - **The audit log is a plain local file.** It is opened append-only but is not tamper-evident. Rotation and retention are external. The logrotate stanza was tested as an unprivileged user (2026-11-26). On one host under the system logrotate service, the daily run of 2026-11-29 00:02:59 EST was a correct no-op (files below `size 10M`), and a forced test that day (threshold set to 1 byte, service started by hand) rotated them. Not shown: a rotation caused by reaching 10M; the timer starting a rotation; a second same-day rotation and compression; the SELinux domain of the logrotate process (computed, not observed). Zero denial records does not show that nothing was refused.
 - **Scheduled runs are over synthetic fixtures only.** They demonstrate a deployment pattern and produce no real findings; they never read a real account. A run that succeeds does not mean "clean"; a missing record means "not evaluated".
 - **The live proof covers one development host (2026-11-27 to 2026-11-29).** Catch-up was shown only by backdating the timer's stamp file. It is unproven after a real power-off, and also after a virtual machine is paused and resumed.
@@ -266,7 +265,6 @@ The holder counts, the safe and `would_break` counts and the confidence values i
 ## Prerequisites
 
 - Python 3.11 or newer, with pip and git
-- Read access to the private `identity-fixtures` repository (see [Private dependency](#private-dependency))
 - No AWS or GCP account is needed to run the engine; it reads fixture data only
 - Optional: a Prometheus Pushgateway, only if you want the metric push (it is best-effort in the engine; scheduled runs require one)
 - Optional: a Linux host with systemd and root access, only for scheduled runs
@@ -323,7 +321,7 @@ Status (2026-12-01): installed and run under systemd on one development host. Th
 The unit fails if the run fails, if the audit log does not hold exactly one complete new run, or if no push newer than the start reaches the gateway. A failure is written to the journal and to a file by a handler that runs on the system Python, outside the run's virtual environment; nobody is notified. A failed unit can still hold a complete audit record. In the failure record, go by `service_result`: a failed post-check shows `service_result` `exit-code` with `exit_status` `"0"`.
 
 ```bash
-deploy/build-wheelhouse.sh --out STAGE_DIR                # as yourself; needs the private dependency
+deploy/build-wheelhouse.sh --out STAGE_DIR                # as yourself; needs the fixture dependency
 sudo STAGE_DIR/deploy/install.sh --stage STAGE_DIR        # dry run; add GO=1 after sudo to act
 sudoedit /etc/ciem-engine/ciem-engine.env                 # set CIEM_PUSHGATEWAY_URL
 sudo GO=1 STAGE_DIR/deploy/install.sh --enable-timers
@@ -332,18 +330,18 @@ sudo STAGE_DIR/deploy/uninstall.sh                        # dry run; keeps the u
 
 Keep `STAGE_DIR`: installing, enabling and uninstalling run its copies of the scripts. Design, checks, hardening and known gaps: `docs/ARCHITECTURE.md`, "Scheduled runs".
 
-### Private dependency
+### Fixture dependency
 
-`identity-fixtures` is a private repository. `pip install -e ".[dev]"` fetches it over its git URL, so the install only works with read access to that repository, and fails without it. The ingestion demo and the test suite import it too. The figures quoted in this README (~75k activity events, 18 planted `shadow_permission` cases) come from it and can't be reproduced without that access. `pyproject.toml` pins it to a specific commit so the tests are reproducible; bump the pin on purpose when identity-fixtures changes.
+`identity-fixtures` is a public repository holding the shared synthetic dataset this engine ingests and its tests run against. It is pinned to one commit in `pyproject.toml`, and `pip install -e ".[dev]"` fetches it over its git URL; no special access is needed. The ingestion demo and the test suite import it too. `pyproject.toml` pins it to a specific commit so the tests are reproducible; bump the pin on purpose when identity-fixtures changes.
 
-It is private for now while its data goes through a pre-release review, and is planned to be released separately.
+Commit hashes in dated entries: the history of `identity-fixtures` was rewritten on 2026-12-12, before publication, so commit hashes cited in dated entries here refer to its earlier history and do not resolve in the public repository. `5cd28ea` corresponds to `58b95fb` (identical `src/`). `0e8f170` corresponds to `0c49602` (identical `src/`).
 
 ---
 
 ## Verification
 
 ```bash
-# Full test suite: 360 tests (needs the private dependency above)
+# Full test suite: 360 tests (needs the fixture dependency above)
 source venv/bin/activate && pytest tests/ -q
 
 # Count the tests without running them
@@ -406,7 +404,7 @@ ciem-engine/
 |---|---|---|
 | multicloud-identity-governance | [ReneeBuildsTech/multicloud-identity-governance](https://github.com/ReneeBuildsTech/multicloud-identity-governance) | Platform sibling: reconciles identities across Okta, AWS and GCP. ciem-engine's correlation logic joins against its findings (tests use synthetic findings today), and `observability/metrics.py` follows MIG's `metrics.py` pattern. |
 | zero-trust-mcp | [ReneeBuildsTech/zero-trust-mcp](https://github.com/ReneeBuildsTech/zero-trust-mcp) | Platform sibling: zero-trust access-control proxy for MCP servers; its audit output is designed to pair with this repo's and MIG's findings (exporter-only). |
-| identity-fixtures | private repository | The synthetic dataset this engine ingests and its tests run against; pinned by commit, private for now, planned for separate release. |
+| identity-fixtures | public repository | The synthetic dataset this engine ingests and its tests run against; pinned by commit. |
 
 **Note on repository history:** History was rewritten before public release to remove environment-specific identifiers. Placeholders in the docs and the build log stand in for removed values.
 

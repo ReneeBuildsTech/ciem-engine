@@ -1,5 +1,26 @@
 # Build Log -- ciem-engine
 
+## identity-fixtures re-pinned to d693da4 (2026-12-12)
+
+The pin moves from 5cd28ea to d693da4. identity-fixtures was rewritten and republished before going public, so the old pin is not in its public history.
+
+- Counterpart of 5cd28ea in the new history: 58b95fb (identical `src/`).
+- `src/` diff 58b95fb to d693da4: 1 file, 1 line added and 1 removed (`data/identity_bridge.json`). No `.py` or parquet change.
+- Two test comments now cite 58b95fb, the published counterpart of 5cd28ea (identical src/).
+- README diagram: the fixtures box now says public dependency.
+- README fixture-data and pinned-dependency rows: the private wording is dropped.
+- README: removed the limitation about private data and the read-access prerequisite.
+- README: the dependency section is now "Fixture dependency", states the repository is public and carries a note on commit hashes.
+- README related-repositories row: identity-fixtures is listed as public.
+- README code comments: now say fixture dependency.
+- ARCHITECTURE: pin updated, with the same note on commit hashes.
+- ARCHITECTURE "What v1 actually proves": the repository's old visibility is no longer stated.
+
+Verified from a clean clone:
+
+- The install fetched identity-fixtures at d693da4 (checked in `direct_url.json`).
+- Tests: 360 passed, 0 failed, 0 skipped. The b0fe142 test files, run in the same environment, also give 360 passed.
+
 ## v0.1 relabeled as v1; what v1 does not prove (2026-12-07)
 
 ### What changed

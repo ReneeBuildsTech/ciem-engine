@@ -25,7 +25,7 @@ from ciem_engine.findings import detect_shadowed_grants
 from ciem_engine.ingestion import GROUP_POLICIES, build_identities, ingest_from_fixtures
 from ciem_engine.models import Cloud, Effect, Grant, Identity, PolicyStatement
 
-# From the identity-fixtures roster at the 5cd28ea pin: five of the six legit
+# From the identity-fixtures roster at the 58b95fb pin: five of the six legit
 # AWS admins hold platform-admins plus one narrow direct policy. EMP0430 holds
 # platform-admins plus IAMAdminScopedPolicy, which the adapter treats as
 # admin-level by name, so EMP0430 has no narrow grant to shadow.
@@ -174,7 +174,7 @@ def test_legit_admin_cohort_findings_name_only_a_held_narrow_direct_grant(
 ):
     # This cohort exists in identity-fixtures to probe the detector: they
     # hold platform-admins membership, so a detector that flags on group
-    # membership alone would flag all six. At the 5cd28ea pin five of them
+    # membership alone would flag all six. At the 58b95fb pin five of them
     # also hold one narrow direct policy, so each of those five is flagged
     # on that policy and on nothing else. EMP0430 holds no narrow grant and
     # is not flagged.
